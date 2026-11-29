@@ -5,6 +5,7 @@ import 'package:mechanix_music/core/utils/constants.dart';
 import 'package:mechanix_music/core/utils/enums.dart';
 import 'package:mechanix_music/features/music/bloc/song_event.dart';
 import 'package:mechanix_music/features/music/bloc/song_state.dart';
+import 'package:mechanix_music/features/music/data/models/scan_progress.dart';
 import 'package:mechanix_music/features/music/data/models/song_change.dart';
 import 'package:mechanix_music/features/music/data/models/song_model.dart';
 import 'package:mechanix_music/features/music/data/repository/song_repository.dart';
@@ -19,7 +20,9 @@ class SongBloc extends Bloc<SongEvent, SongState> {
 
   /// Last songs tried as the next page's cursor.
   static const _cursorTries = 3;
+  ScanProgress? _scan;
   StreamSubscription<SongChange>? _songChangedSub;
+  StreamSubscription<ScanProgress?>? _scanSub;
 
   SongSort get sort => _sort;
 
@@ -32,6 +35,11 @@ class SongBloc extends Bloc<SongEvent, SongState> {
     on<SongSyncCompleted>(_onSongSyncCompleted);
     on<SongToggleFavourite>(_onSongToggleFavourite);
     on<SongSortChanged>(_onSortChanged);
+    on<SongScanProgressed>(
+      _onScanProgressed,
+      // In order, one at a time.
+      transformer: (events, mapper) => events.asyncExpand(mapper),
+    );
 
     _songChangedSub = songRepository.onSongChanged.listen((change) {
       switch (change.type) {
@@ -41,11 +49,15 @@ class SongBloc extends Bloc<SongEvent, SongState> {
           add(SongDelete(change.song));
       }
     });
+    _scanSub = songRepository.onScanProgress.listen(
+      (progress) => add(SongScanProgressed(progress)),
+    );
   }
 
   @override
   Future<void> close() {
     _songChangedSub?.cancel();
+    _scanSub?.cancel();
     return super.close();
   }
 
@@ -94,6 +106,20 @@ class SongBloc extends Bloc<SongEvent, SongState> {
     await _reload(emit);
   }
 
+  /// Shows scan progress and the first songs saved.
+  Future<void> _onScanProgressed(
+    SongScanProgressed event,
+    Emitter<SongState> emit,
+  ) async {
+    _scan = event.progress;
+    final current = state;
+    if (current is! SongLoaded) return;
+    emit(current.copyWith(scan: _scan));
+    if (_scan != null && current.songs.length < Constants.pageSize) {
+      await _reload(emit);
+    }
+  }
+
   Future<void> _onSortChanged(
     SongSortChanged event,
     Emitter<SongState> emit,
@@ -137,6 +163,7 @@ class SongBloc extends Bloc<SongEvent, SongState> {
     isLoadingMore: isLoadingMore,
     sort: _sort,
     totalCount: totalCount,
+    scan: _scan,
   );
 
   Future<void> _onSongLoadMore(

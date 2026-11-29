@@ -157,13 +157,39 @@ class PlaybackBloc extends Bloc<PlaybackEvent, PlaybackState> {
     if (state.followsLibrary) _songBloc.add(const SongLoadMore());
   }
 
-  /// Stops playback when the current song's file is gone.
+  /// Removes [song] and missing [candidates], then plays the next one left,
+  /// unless another song was picked meanwhile.
+  Future<void> _skipMissing(
+    SongModel song,
+    List<SongModel> candidates,
+  ) async {
+    Set<String> missing;
+    try {
+      missing = await _songBloc.songRepository.removeMissingSongs([
+        song.path,
+        for (final s in candidates) s.path,
+      ]);
+    } catch (e) {
+      AppLogger.e('[PlaybackBloc] Removing missing songs failed: $e');
+      missing = {song.path};
+    }
+    if (isClosed ||
+        state.song?.path != song.path ||
+        state.status != PlaybackStatus.failure) {
+      return;
+    }
+    final next = candidates.where((s) => !missing.contains(s.path));
+    add(next.isEmpty ? const PlaybackStop() : PlaybackPlay(next.first));
+  }
+
+  /// Stops playback when the current song is removed, unless it failed.
   void _onSongsRemoved(
     PlaybackSongsRemoved event,
     Emitter<PlaybackState> emit,
   ) {
     final current = state.song;
     if (current == null || !event.paths.contains(current.path)) return;
+    if (state.status == PlaybackStatus.failure) return;
     _repo.stop();
     emit(_stopped());
   }
@@ -308,13 +334,12 @@ class PlaybackBloc extends Bloc<PlaybackEvent, PlaybackState> {
             errorType: PlaybackErrorType.fileDeleted,
           ),
         );
-
-        if (state.hasNext) {
-          add(const PlaybackPlayNext());
-        }
-        unawaited(_songBloc.songRepository.deleteSongByPath(event.song.path));
-
+        final upNext = state.upNext;
+        final next = state.nextSong;
         completer.completeError(e);
+        unawaited(
+          _skipMissing(event.song, upNext.isNotEmpty ? upNext : [?next]),
+        );
       } catch (e) {
         AppLogger.e('Error during playback: $e');
         emit(

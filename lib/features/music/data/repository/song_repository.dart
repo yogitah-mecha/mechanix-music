@@ -1,6 +1,7 @@
 import 'package:mechanix_music/core/utils/constants.dart';
 import 'package:mechanix_music/core/utils/enums.dart';
 import 'package:mechanix_music/features/music/data/models/album_summary.dart';
+import 'package:mechanix_music/features/music/data/models/scan_progress.dart';
 import 'package:mechanix_music/features/music/data/models/song_change.dart';
 import 'package:mechanix_music/features/music/data/models/song_model.dart';
 
@@ -22,8 +23,14 @@ abstract class SongRepository {
 
   /// A song's file was renamed or moved within the music folder.
   Stream<({String from, String to})> get onSongMoved;
+
+  /// Scan progress per batch; null when done.
+  Stream<ScanProgress?> get onScanProgress;
   Future<void> addSongsByPaths(List<String> paths);
   Future<void> deleteSongByPath(String path);
+
+  /// Removes songs in [paths] whose file is gone; returns their paths.
+  Future<Set<String>> removeMissingSongs(List<String> paths);
 
   /// Marks the song at [path] as a favourite (or not) and announces the
   /// change on [onSongChanged].

@@ -6,12 +6,14 @@ import 'package:mechanix_music/core/utils/helper.dart';
 import 'package:mechanix_music/features/music/bloc/song_bloc.dart';
 import 'package:mechanix_music/features/music/bloc/song_event.dart';
 import 'package:mechanix_music/features/music/bloc/song_state.dart';
+import 'package:mechanix_music/features/music/data/models/scan_progress.dart';
 import 'package:mechanix_music/features/music/presentation/widgets/all_tracks/all_tracks_tile.dart';
 import 'package:mechanix_music/l10n/music_localizations.dart';
 import 'package:widgets/widgets.dart';
 
 /// The All tracks tab: the library as a swipeable list. Swiping a row
 /// reveals its menu (play next, add to playlist, favourite, sleep timer).
+/// Shows scan progress above the list.
 class AllTracksView extends StatelessWidget {
   const AllTracksView({super.key});
 
@@ -19,7 +21,7 @@ class AllTracksView extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
-    final messageStyle = theme.textTheme.bodyMedium?.copyWith(
+    final messageStyle = theme.textTheme.headlineSmall?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
 
@@ -34,11 +36,25 @@ class AllTracksView extends StatelessWidget {
             key: const ValueKey('all_tracks_error'),
             child: Text(songErrorMessage(l10n, errorType), style: messageStyle),
           ),
-          SongLoaded(:final songs) when songs.isEmpty => Center(
+          SongLoaded(:final songs, :final scan) when songs.isEmpty => Center(
             key: const ValueKey('all_tracks_empty'),
-            child: Text(l10n.noTracksAvailable, style: messageStyle),
+            child: scan != null
+                ? _ScanStatus(scan: scan)
+                : Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 32),
+                    child: Text(
+                      l10n.allTracksEmpty,
+                      textAlign: TextAlign.center,
+                      style: messageStyle,
+                    ),
+                  ),
           ),
-          SongLoaded() => _TrackList(state: state),
+          SongLoaded(:final scan) => Column(
+            children: [
+              if (scan != null) _ScanStatus(scan: scan),
+              Expanded(child: _TrackList(state: state)),
+            ],
+          ),
         };
       },
     );
@@ -88,6 +104,43 @@ class _TrackList extends StatelessWidget {
             );
           },
         ),
+      ),
+    );
+  }
+}
+
+/// Scan text over a progress bar.
+class _ScanStatus extends StatelessWidget {
+  const _ScanStatus({required this.scan});
+
+  final ScanProgress scan;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      key: const ValueKey('all_tracks_scan'),
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            AppLocalizations.of(
+              context,
+            )!.scanningProgress(scan.done, scan.total),
+            style: theme.textTheme.bodyMedium?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 8),
+          LinearProgressIndicator(
+            value: scan.fraction,
+            minHeight: 2,
+            color: theme.colorScheme.primary,
+            backgroundColor: theme.colorScheme.surfaceContainerHighest,
+          ),
+        ],
       ),
     );
   }

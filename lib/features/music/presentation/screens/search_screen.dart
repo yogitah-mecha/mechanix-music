@@ -106,7 +106,12 @@ class _SearchViewState extends State<_SearchView> {
               song: song,
               onTap: () => _open(song, state.results),
             ),
-        if (noResults || nothingYet) const _NoTracks(),
+        if (noResults)
+          _NoTracks(
+            text: AppLocalizations.of(context)!.searchNoResults(state.query),
+          )
+        else if (nothingYet)
+          _NoTracks(text: AppLocalizations.of(context)!.noTracksFound),
         if (state.recents.isNotEmpty) ...[
           SearchRecentHeader(
             onClear: () => bloc.add(const SearchRecentsCleared()),
@@ -125,7 +130,9 @@ class _SearchViewState extends State<_SearchView> {
 }
 
 class _NoTracks extends StatelessWidget {
-  const _NoTracks();
+  const _NoTracks({required this.text});
+
+  final String text;
 
   @override
   Widget build(BuildContext context) {
@@ -134,7 +141,7 @@ class _NoTracks extends StatelessWidget {
       key: const ValueKey('search_no_tracks'),
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
       child: Text(
-        AppLocalizations.of(context)!.noTracksFound,
+        text,
         style: theme.textTheme.bodyMedium?.copyWith(
           color: theme.colorScheme.onSurface,
         ),

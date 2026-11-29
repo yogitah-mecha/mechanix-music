@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:equatable/equatable.dart';
 import 'package:mechanix_music/core/utils/enums.dart';
+import 'package:mechanix_music/features/music/data/models/scan_progress.dart';
 import 'package:mechanix_music/features/music/data/models/song_model.dart';
 
 sealed class SongState extends Equatable {
@@ -28,12 +29,16 @@ final class SongLoaded extends SongState {
   /// Songs in the library.
   final int totalCount;
 
+  /// Scan progress; null when not scanning.
+  final ScanProgress? scan;
+
   const SongLoaded({
     required this.songs,
     required this.hasMore,
     this.isLoadingMore = false,
     this.sort = SongSort.title,
     this.totalCount = 0,
+    this.scan,
   });
 
   /// Library songs not loaded yet.
@@ -44,13 +49,17 @@ final class SongLoaded extends SongState {
     bool? hasMore,
     bool? isLoadingMore,
     int? totalCount,
+    Object? scan = _keep,
   }) => SongLoaded(
     songs: songs ?? this.songs,
     hasMore: hasMore ?? this.hasMore,
     isLoadingMore: isLoadingMore ?? this.isLoadingMore,
     sort: sort,
     totalCount: totalCount ?? this.totalCount,
+    scan: scan == _keep ? this.scan : scan as ScanProgress?,
   );
+
+  static const _keep = Object();
 
   @override
   List<Object?> get props => [
@@ -59,6 +68,7 @@ final class SongLoaded extends SongState {
     isLoadingMore,
     sort,
     totalCount,
+    scan,
   ];
 }
 

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:mechanix_music/core/utils/enums.dart';
 import 'package:mechanix_music/features/music/bloc/song_bloc.dart';
 import 'package:mechanix_music/features/music/bloc/song_event.dart';
+import 'package:mechanix_music/features/music/data/models/scan_progress.dart';
 import 'package:mechanix_music/features/music/data/models/song_change.dart';
 import 'package:mechanix_music/features/music/data/repository/song_repository.dart';
 import 'package:mechanix_music/features/music/presentation/widgets/all_tracks/sort_tracks_sheet.dart';
@@ -24,6 +25,9 @@ void main() {
     when(
       () => repository.onSongChanged,
     ).thenAnswer((_) => const Stream<SongChange>.empty());
+    when(
+      () => repository.onScanProgress,
+    ).thenAnswer((_) => const Stream<ScanProgress?>.empty());
     when(
       () => repository.getSongs(
         after: any(named: 'after'),

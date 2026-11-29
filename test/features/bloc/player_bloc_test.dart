@@ -46,6 +46,7 @@ void main() {
 
   setUpAll(() {
     registerFallbackValue(Duration.zero);
+    registerFallbackValue(<String>[]);
   });
 
   void configureSongBloc(SongState initial) {
@@ -125,6 +126,9 @@ void main() {
   });
 
   group('PlaybackPlay', () {
+    late Completer<Set<String>> removal;
+    setUp(() => removal = Completer<Set<String>>());
+
     blocTest<PlaybackBloc, PlaybackState>(
       'emits [loading, playing] and plays the selected song',
       build: buildBloc,
@@ -191,13 +195,16 @@ void main() {
     );
 
     blocTest<PlaybackBloc, PlaybackState>(
-      'emits [loading, failure] and deletes song from repository when file not found occurs',
+      'emits [loading, failure] and removes the missing song when file not found occurs',
       setUp: () {
         // The repository throws this when the file is gone; a generic
         // exception is reported as an unknown error instead.
         when(
-          () => repo.play(any()),
+          () => repo.play(list5[2].path),
         ).thenThrow(PlaybackFileNotFoundException('File not found'));
+        when(
+          () => songRepo.removeMissingSongs(any()),
+        ).thenAnswer((_) async => {list5[2].path});
       },
       build: buildBloc,
       seed: () => PlaybackState(playbackList: list5),
@@ -223,8 +230,78 @@ void main() {
             .having((s) => s.song, 'song', list5[3]),
       ],
       verify: (_) {
-        verify(() => songRepo.deleteSongByPath(list5[2].path)).called(1);
+        verify(
+          () => songRepo.removeMissingSongs([
+            list5[2].path,
+            list5[3].path,
+            list5[4].path,
+          ]),
+        ).called(1);
       },
+    );
+
+    blocTest<PlaybackBloc, PlaybackState>(
+      'skips every missing song at once, with one failure',
+      setUp: () {
+        when(
+          () => repo.play(any(that: isNot(list5[4].path))),
+        ).thenThrow(PlaybackFileNotFoundException('File not found'));
+        when(
+          () => songRepo.removeMissingSongs(any()),
+        ).thenAnswer((_) async => {list5[2].path, list5[3].path});
+      },
+      build: buildBloc,
+      seed: () => PlaybackState(playbackList: list5),
+      act: (bloc) => bloc.add(PlaybackPlay(list5[2])),
+      wait: const Duration(milliseconds: 950),
+      verify: (bloc) {
+        expect(bloc.state.song, list5[4]);
+        expect(bloc.state.status, PlaybackStatus.playing);
+        verifyNever(() => repo.play(list5[3].path));
+      },
+    );
+
+    blocTest<PlaybackBloc, PlaybackState>(
+      'keeps a song picked while the missing files are checked',
+      setUp: () {
+        when(
+          () => repo.play(list5[2].path),
+        ).thenThrow(PlaybackFileNotFoundException('File not found'));
+        when(
+          () => songRepo.removeMissingSongs(any()),
+        ).thenAnswer((_) => removal.future);
+      },
+      build: buildBloc,
+      seed: () => PlaybackState(playbackList: list5),
+      act: (bloc) async {
+        bloc.add(PlaybackPlay(list5[2]));
+        await Future<void>.delayed(const Duration(milliseconds: 450));
+        bloc.add(PlaybackPlay(list5[0]));
+        await Future<void>.delayed(const Duration(milliseconds: 450));
+        removal.complete({list5[2].path});
+      },
+      wait: const Duration(milliseconds: 450),
+      verify: (bloc) {
+        expect(bloc.state.song, list5[0]);
+        verifyNever(() => repo.play(list5[3].path));
+      },
+    );
+
+    blocTest<PlaybackBloc, PlaybackState>(
+      'stops when no song after the missing one is left',
+      setUp: () {
+        when(
+          () => repo.play(any()),
+        ).thenThrow(PlaybackFileNotFoundException('File not found'));
+        when(
+          () => songRepo.removeMissingSongs(any()),
+        ).thenAnswer((_) async => {list5[3].path, list5[4].path});
+      },
+      build: buildBloc,
+      seed: () => PlaybackState(playbackList: list5),
+      act: (bloc) => bloc.add(PlaybackPlay(list5[3])),
+      wait: const Duration(milliseconds: 450),
+      verify: (bloc) => expect(bloc.state.status, PlaybackStatus.stopped),
     );
   });
 

@@ -6,6 +6,7 @@ import 'package:mechanix_music/core/utils/enums.dart';
 import 'package:mechanix_music/features/music/bloc/song_bloc.dart';
 import 'package:mechanix_music/features/music/bloc/song_event.dart';
 import 'package:mechanix_music/features/music/bloc/song_state.dart';
+import 'package:mechanix_music/features/music/data/models/scan_progress.dart';
 import 'package:mechanix_music/features/music/data/models/song_change.dart';
 import 'package:mechanix_music/features/music/data/models/song_model.dart';
 import 'package:mechanix_music/features/music/data/repository/song_repository.dart';
@@ -29,23 +30,30 @@ List<SongModel> songs(int count, {int startIndex = 0}) =>
 void main() {
   late MockSongRepository repository;
   late StreamController<SongChange> changeController;
+  late StreamController<ScanProgress?> scanController;
 
   setUpAll(() {
     registerFallbackValue(<String>[]);
+    registerFallbackValue(SongSort.title);
   });
 
   setUp(() {
     repository = MockSongRepository();
     changeController = StreamController<SongChange>.broadcast();
+    scanController = StreamController<ScanProgress?>.broadcast();
 
-    // The bloc subscribes to this stream in its constructor.
+    // The bloc subscribes to these streams in its constructor.
     when(
       () => repository.onSongChanged,
     ).thenAnswer((_) => changeController.stream);
+    when(
+      () => repository.onScanProgress,
+    ).thenAnswer((_) => scanController.stream);
   });
 
   tearDown(() async {
     await changeController.close();
+    await scanController.close();
   });
 
   SongBloc buildBloc() => SongBloc(songRepository: repository);
@@ -770,6 +778,57 @@ void main() {
           totalCount: 2,
         ),
       ],
+    );
+  });
+
+  group('scan progress', () {
+    const progress = ScanProgress(done: 50, total: 850);
+
+    blocTest<SongBloc, SongState>(
+      'shows the scan and loads the songs saved so far',
+      setUp: () {
+        when(
+          () => repository.getSongs(limit: 20),
+        ).thenAnswer((_) async => alpha);
+        when(() => repository.getSongCount()).thenAnswer((_) async => 50);
+      },
+      build: buildBloc,
+      seed: () => const SongLoaded(songs: [], hasMore: false),
+      act: (bloc) => scanController.add(progress),
+      expect: () => [
+        const SongLoaded(songs: [], hasMore: false, scan: progress),
+        SongLoaded(
+          songs: alpha,
+          hasMore: true,
+          totalCount: 50,
+          scan: progress,
+        ),
+      ],
+    );
+
+    blocTest<SongBloc, SongState>(
+      'a full first page is not reloaded on each batch',
+      build: buildBloc,
+      seed: () => SongLoaded(songs: songs(20), hasMore: true),
+      act: (bloc) => scanController.add(progress),
+      expect: () => [
+        isA<SongLoaded>().having((s) => s.scan, 'scan', progress),
+      ],
+      verify: (_) => verifyNever(
+        () => repository.getSongs(
+          after: any(named: 'after'),
+          limit: any(named: 'limit'),
+          sort: any(named: 'sort'),
+        ),
+      ),
+    );
+
+    blocTest<SongBloc, SongState>(
+      'the scan disappears when it is done',
+      build: buildBloc,
+      seed: () => SongLoaded(songs: alpha, hasMore: false, scan: progress),
+      act: (bloc) => scanController.add(null),
+      expect: () => [SongLoaded(songs: alpha, hasMore: false)],
     );
   });
 }

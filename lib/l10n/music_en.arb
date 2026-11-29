@@ -60,7 +60,7 @@
   "errorAddSongsFailed": "Failed to add selected songs.",
   "errorUnknown": "Something went wrong",
   "errorOccurred": "An error occurred",
-  "errorPlaybackFileDeleted": "File is deleted",
+  "errorPlaybackFileDeleted": "Song file not found",
   "errorPlaybackUnknown": "Something went wrong",
 
   "appTitle": "Music",
@@ -90,7 +90,27 @@
   "save": "Save",
   "newPlaylist": "New playlist",
   "playlistName": "Playlist name",
-  "noPlaylists": "No playlists yet",
+  "noPlaylists": "Tap + to create a playlist",
+  "allTracksEmpty": "Copy songs into ~/Music and they’ll appear here",
+  "searchNoResults": "No results for “{query}”",
+  "@searchNoResults": {
+    "placeholders": {
+      "query": {
+        "type": "String"
+      }
+    }
+  },
+  "scanningProgress": "Scanning music… {done} of {total}",
+  "@scanningProgress": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
   "endOfTrack": "End of track",
   "filePathCopied": "File path copied",
   "playlistsUpdated": "Playlists updated",

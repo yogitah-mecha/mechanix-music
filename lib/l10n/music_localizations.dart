@@ -277,7 +277,7 @@ abstract class AppLocalizations {
   /// No description provided for @errorPlaybackFileDeleted.
   ///
   /// In en, this message translates to:
-  /// **'File is deleted'**
+  /// **'Song file not found'**
   String get errorPlaybackFileDeleted;
 
   /// No description provided for @errorPlaybackUnknown.
@@ -445,8 +445,26 @@ abstract class AppLocalizations {
   /// No description provided for @noPlaylists.
   ///
   /// In en, this message translates to:
-  /// **'No playlists yet'**
+  /// **'Tap + to create a playlist'**
   String get noPlaylists;
+
+  /// No description provided for @allTracksEmpty.
+  ///
+  /// In en, this message translates to:
+  /// **'Copy songs into ~/Music and they’ll appear here'**
+  String get allTracksEmpty;
+
+  /// No description provided for @searchNoResults.
+  ///
+  /// In en, this message translates to:
+  /// **'No results for “{query}”'**
+  String searchNoResults(String query);
+
+  /// No description provided for @scanningProgress.
+  ///
+  /// In en, this message translates to:
+  /// **'Scanning music… {done} of {total}'**
+  String scanningProgress(int done, int total);
 
   /// No description provided for @endOfTrack.
   ///

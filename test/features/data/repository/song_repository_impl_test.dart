@@ -6,6 +6,7 @@ import 'package:mechanix_music/core/services/file_scanner_service.dart';
 import 'package:mechanix_music/core/services/m3u8_service.dart';
 import 'package:mechanix_music/core/utils/enums.dart';
 import 'package:mechanix_music/features/music/data/models/album_summary.dart';
+import 'package:mechanix_music/features/music/data/models/scan_progress.dart';
 import 'package:mechanix_music/features/music/data/models/song_change.dart';
 import 'package:mechanix_music/features/music/data/models/song_model.dart';
 import 'package:mechanix_music/features/music/data/repository/song_repository_impl.dart';
@@ -241,6 +242,31 @@ void main() {
     );
   });
 
+  group('removeMissingSongs', () {
+    test('removes only the songs whose file is gone, announced together', () async {
+      final kept = '${tempMusicDir.path}/kept.mp3';
+      final goneA = '${tempMusicDir.path}/a.mp3';
+      final goneB = '${tempMusicDir.path}/b.mp3';
+      await File(kept).create();
+      index.putAll([
+        makeSong('k', kept, 'Kept'),
+        makeSong('a', goneA, 'A'),
+        makeSong('b', goneB, 'B'),
+      ]);
+      final removed = <List<String>>[];
+      final sub = repository.onSongsRemoved.listen(removed.add);
+
+      final missing = await repository.removeMissingSongs([kept, goneA, goneB]);
+      await Future<void>.delayed(Duration.zero);
+      await sub.cancel();
+
+      expect(missing, {goneA, goneB});
+      expect(index.songs.keys, [kept]);
+      expect(removed, hasLength(1));
+      expect(removed.single.toSet(), {goneA, goneB});
+    });
+  });
+
   group('deleteSongByPath', () {
     test(
       'removes the song from the library and emits a delete change event',
@@ -291,11 +317,21 @@ void main() {
           () => scanner.buildSongModel(fileBPath),
         ).thenAnswer((_) async => makeSong('b', fileBPath, 'B'));
 
+        final progress = <ScanProgress?>[];
+        final sub = repository.onScanProgress.listen(progress.add);
         final result = await repository.syncInitialSongLibrary();
+        await Future<void>.delayed(Duration.zero); // deliver the last event
+        await sub.cancel();
 
         expect(result, isTrue);
         final paths = index.songs.keys.toSet();
         expect(paths, {fileAPath, fileBPath});
+        // Before the first batch, after it, then done.
+        expect(progress, const [
+          ScanProgress(done: 0, total: 2),
+          ScanProgress(done: 2, total: 2),
+          null,
+        ]);
       },
     );
 

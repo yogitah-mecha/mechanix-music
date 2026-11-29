@@ -9,6 +9,7 @@ import 'package:mechanix_music/core/utils/app_logger.dart';
 import 'package:mechanix_music/core/utils/constants.dart';
 import 'package:mechanix_music/core/utils/enums.dart';
 import 'package:mechanix_music/core/utils/helper.dart';
+import 'package:mechanix_music/features/music/data/models/scan_progress.dart';
 import 'package:mechanix_music/features/music/data/models/song_change.dart';
 import 'package:mechanix_music/features/music/data/models/song_model.dart';
 import 'package:mechanix_music/features/music/data/repository/song_repository.dart';
@@ -73,6 +74,16 @@ class SongRepositoryImpl extends SongRepository {
 
   @override
   Stream<({String from, String to})> get onSongMoved => _onSongMoved.stream;
+
+  final StreamController<ScanProgress?> _onScanProgress =
+      StreamController<ScanProgress?>.broadcast();
+
+  @override
+  Stream<ScanProgress?> get onScanProgress => _onScanProgress.stream;
+
+  void _reportScan(ScanProgress? progress) {
+    if (!_onScanProgress.isClosed) _onScanProgress.add(progress);
+  }
 
   /// Opens the index and loads the favourites (once).
   Future<void> ensureOpen() async {
@@ -212,6 +223,7 @@ class SongRepositoryImpl extends SongRepository {
     await _onSongChanged.close();
     await _onSongsRemoved.close();
     await _onSongMoved.close();
+    await _onScanProgress.close();
     await _index.close();
     _opening = null;
     _favouritePaths = null;
@@ -282,6 +294,8 @@ class SongRepositoryImpl extends SongRepository {
 
       // 4. Read tags off the UI isolate and save in batches.
       var updatedCount = 0;
+      final total = newOrModified.length;
+      if (total > 0) _reportScan(ScanProgress(done: 0, total: total));
       for (
         var start = 0;
         start < newOrModified.length;
@@ -301,7 +315,9 @@ class SongRepositoryImpl extends SongRepository {
         }
         await _index.upsert(updated);
         updatedCount += updated.length;
+        _reportScan(ScanProgress(done: start + batch.length, total: total));
       }
+      if (total > 0) _reportScan(null);
 
       AppLogger.i(
         '[SongRepository] Sync completed for $musicDir: '
@@ -313,6 +329,7 @@ class SongRepositoryImpl extends SongRepository {
       rethrow;
     } catch (e) {
       AppLogger.e('[SongRepository] syncInitialSongLibrary failed: $e');
+      _reportScan(null);
       return false;
     }
   }
@@ -405,6 +422,19 @@ class SongRepositoryImpl extends SongRepository {
     if (await _removeSongs([path])) {
       AppLogger.i('[SongRepository] Deleted song by path: $path');
     }
+  }
+
+  @override
+  Future<Set<String>> removeMissingSongs(List<String> paths) async {
+    await ensureOpen();
+    final missing = <String>{};
+    for (final path in paths.toSet()) {
+      if (!await File(path).exists()) missing.add(path);
+    }
+    if (await _removeSongs(missing.toList())) {
+      AppLogger.i('[SongRepository] Removed ${missing.length} missing song(s)');
+    }
+    return missing;
   }
 
   /// Removes and announces the songs at [paths]; true if any was removed.

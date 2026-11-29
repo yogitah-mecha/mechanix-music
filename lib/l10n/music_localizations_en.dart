@@ -105,7 +105,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get errorOccurred => 'An error occurred';
 
   @override
-  String get errorPlaybackFileDeleted => 'File is deleted';
+  String get errorPlaybackFileDeleted => 'Song file not found';
 
   @override
   String get errorPlaybackUnknown => 'Something went wrong';
@@ -189,7 +189,21 @@ class AppLocalizationsEn extends AppLocalizations {
   String get playlistName => 'Playlist name';
 
   @override
-  String get noPlaylists => 'No playlists yet';
+  String get noPlaylists => 'Tap + to create a playlist';
+
+  @override
+  String get allTracksEmpty =>
+      'Copy songs into ~/Music and they’ll appear here';
+
+  @override
+  String searchNoResults(String query) {
+    return 'No results for “$query”';
+  }
+
+  @override
+  String scanningProgress(int done, int total) {
+    return 'Scanning music… $done of $total';
+  }
 
   @override
   String get endOfTrack => 'End of track';
