@@ -202,5 +202,12 @@
   "audioOutputDevice": "Audio output device",
   "thisDeviceOutput": "Comet",
   "noAudioOutputs": "No audio output devices found",
-  "audioOutputFailed": "Could not switch the audio output"
+  "audioOutputFailed": "Could not switch the audio output",
+
+  "errorLibraryOpenFailed": "Could not open the music library",
+  "favouriteFailed": "Could not update Favourites",
+  "playlistsLoadFailed": "Could not load playlists",
+  "playlistSaveFailed": "Could not save the playlist",
+  "playlistCreateFailed": "Could not create a playlist",
+  "audioServiceUnavailable": "Could not reach the sound service"
 }

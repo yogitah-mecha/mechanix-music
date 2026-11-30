@@ -85,7 +85,8 @@ class SongRepositoryImpl extends SongRepository {
     if (!_onScanProgress.isClosed) _onScanProgress.add(progress);
   }
 
-  /// Opens the index and loads the favourites (once).
+  /// Opens the index and loads the favourites (once). Throws
+  /// [LibraryOpenException] on failure.
   Future<void> ensureOpen() async {
     final opening = _opening ??= _open();
     try {
@@ -94,7 +95,8 @@ class SongRepositoryImpl extends SongRepository {
       // Allow a retry on the next call.
       if (identical(_opening, opening)) _opening = null;
       AppLogger.e('[SongRepository] Opening the library failed: $e');
-      rethrow;
+      if (e is AppAlreadyRunningException) rethrow;
+      throw LibraryOpenException('$e');
     }
   }
 

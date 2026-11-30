@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mechanix_music/core/utils/enums.dart';
 import 'package:mechanix_music/features/music/bloc/playlist/playlist_bloc.dart';
 import 'package:mechanix_music/features/music/data/models/playlist.dart';
 import 'package:mechanix_music/features/music/data/models/playlist_model.dart';
@@ -61,7 +62,55 @@ void main() {
     ],
   );
 
+  blocTest<PlaylistBloc, PlaylistState>(
+    'reports loadFailed when the playlists cannot be read',
+    setUp: () =>
+        when(() => repository.getPlaylists()).thenThrow(Exception('no disk')),
+    build: buildBloc,
+    act: (bloc) => bloc.add(const PlaylistsRequested()),
+    expect: () => [
+      const PlaylistState(
+        isLoading: false,
+        loadFailed: true,
+        error: PlaylistErrorType.loadFailed,
+      ),
+    ],
+  );
+
+  blocTest<PlaylistBloc, PlaylistState>(
+    'a successful retry clears loadFailed',
+    setUp: () => when(
+      () => repository.getPlaylists(),
+    ).thenAnswer((_) async => [model('1', 'Mix')]),
+    build: buildBloc,
+    seed: () => const PlaylistState(isLoading: false, loadFailed: true),
+    act: (bloc) => bloc.add(const PlaylistsRequested()),
+    expect: () => [
+      PlaylistState(isLoading: false, playlists: [playlist('1', 'Mix')]),
+    ],
+  );
+
   group('create', () {
+    blocTest<PlaylistBloc, PlaylistState>(
+      'reports createFailed and fails the completer',
+      setUp: () => when(
+        () => repository.createPlaylist(any()),
+      ).thenThrow(Exception('read-only')),
+      build: buildBloc,
+      seed: () => const PlaylistState(isLoading: false),
+      act: (bloc) async {
+        final completer = Completer<Playlist>();
+        bloc.add(PlaylistCreateRequested(created: completer));
+        await expectLater(completer.future, throwsException);
+      },
+      expect: () => [
+        const PlaylistState(
+          isLoading: false,
+          error: PlaylistErrorType.createFailed,
+        ),
+      ],
+    );
+
     blocTest<PlaylistBloc, PlaylistState>(
       'names it "Playlist N" with the first free N and completes with it',
       setUp: () => when(
@@ -258,6 +307,15 @@ void main() {
       seed: () => seeded,
       act: (bloc) => bloc.add(const PlaylistSongRemoved('1', '/b.mp3')),
       wait: const Duration(milliseconds: 50),
+      expect: () => [
+        isA<PlaylistState>().having((s) => s.error, 'error', isNull),
+        isA<PlaylistState>().having(
+          (s) => s.error,
+          'error',
+          PlaylistErrorType.saveFailed,
+        ),
+        isA<PlaylistState>().having((s) => s.error, 'error', isNull),
+      ],
       verify: (bloc) => expect(bloc.state.byId('1')!.songPaths, [
         '/a.mp3',
         '/b.mp3',

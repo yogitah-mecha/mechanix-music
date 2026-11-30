@@ -615,6 +615,42 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Could not switch the audio output'**
   String get audioOutputFailed;
+
+  /// No description provided for @errorLibraryOpenFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not open the music library'**
+  String get errorLibraryOpenFailed;
+
+  /// No description provided for @favouriteFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not update Favourites'**
+  String get favouriteFailed;
+
+  /// No description provided for @playlistsLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not load playlists'**
+  String get playlistsLoadFailed;
+
+  /// No description provided for @playlistSaveFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not save the playlist'**
+  String get playlistSaveFailed;
+
+  /// No description provided for @playlistCreateFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not create a playlist'**
+  String get playlistCreateFailed;
+
+  /// No description provided for @audioServiceUnavailable.
+  ///
+  /// In en, this message translates to:
+  /// **'Could not reach the sound service'**
+  String get audioServiceUnavailable;
 }
 
 class _AppLocalizationsDelegate

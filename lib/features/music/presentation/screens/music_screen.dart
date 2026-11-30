@@ -4,6 +4,7 @@ import 'package:mechanix_music/core/utils/enums.dart';
 import 'package:mechanix_music/core/utils/icons.dart';
 import 'package:mechanix_music/features/music/presentation/widgets/playlists/playlists_view.dart';
 import 'package:mechanix_music/features/music/bloc/player/player_bloc.dart';
+import 'package:mechanix_music/features/music/bloc/playlist/playlist_bloc.dart';
 import 'package:mechanix_music/features/music/bloc/player/player_state.dart';
 import 'package:mechanix_music/features/music/presentation/screens/search_screen.dart';
 import 'package:mechanix_music/features/music/presentation/widgets/landing/landing_view.dart';
@@ -124,23 +125,36 @@ class _MusicScreenState extends State<MusicScreen> {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
 
-    return BlocListener<PlaybackBloc, PlaybackState>(
-      listenWhen: (previous, current) =>
-          previous.status != current.status &&
-          current.status == PlaybackStatus.failure,
-      listener: (context, state) {
-        if (state.errorType != null) {
-          final message = switch (state.errorType!) {
-            PlaybackErrorType.fileDeleted => l10n.errorPlaybackFileDeleted,
-            PlaybackErrorType.unknown => l10n.errorPlaybackUnknown,
-          };
+    void notify(String text) => MechanixSnackbar.text(
+      position: MechanixSnackbarPosition.top,
+      text: text,
+    ).show(context);
 
-          MechanixSnackbar.text(
-            position: MechanixSnackbarPosition.top,
-            text: message,
-          ).show(context);
-        }
-      },
+    return MultiBlocListener(
+      listeners: [
+        BlocListener<PlaybackBloc, PlaybackState>(
+          listenWhen: (previous, current) =>
+              previous.status != current.status &&
+              current.status == PlaybackStatus.failure,
+          listener: (context, state) {
+            if (state.errorType != null) {
+              notify(switch (state.errorType!) {
+                PlaybackErrorType.fileDeleted => l10n.errorPlaybackFileDeleted,
+                PlaybackErrorType.unknown => l10n.errorPlaybackUnknown,
+              });
+            }
+          },
+        ),
+        BlocListener<PlaylistBloc, PlaylistState>(
+          listenWhen: (previous, current) =>
+              current.error != null && previous.error != current.error,
+          listener: (context, state) => notify(switch (state.error!) {
+            PlaylistErrorType.loadFailed => l10n.playlistsLoadFailed,
+            PlaylistErrorType.saveFailed => l10n.playlistSaveFailed,
+            PlaylistErrorType.createFailed => l10n.playlistCreateFailed,
+          }),
+        ),
+      ],
       child: Scaffold(
         backgroundColor: theme.colorScheme.surfaceContainerLowest,
         appBar: _buildAppBar(context, l10n),

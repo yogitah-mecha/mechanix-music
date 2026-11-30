@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:equatable/equatable.dart';
 import 'package:mechanix_music/core/utils/enums.dart';
 import 'package:mechanix_music/features/music/data/models/scan_progress.dart';
@@ -46,10 +48,11 @@ final class SongSyncCompleted extends SongEvent {
   const SongSyncCompleted();
 }
 
-/// Adds [song] to, or removes it from, the favourites.
+/// Toggles [song] in Favourites; [done] fails if saving fails.
 final class SongToggleFavourite extends SongEvent {
   final SongModel song;
-  const SongToggleFavourite(this.song);
+  final Completer<void>? done;
+  const SongToggleFavourite(this.song, {this.done});
 
   @override
   List<Object?> get props => [song];

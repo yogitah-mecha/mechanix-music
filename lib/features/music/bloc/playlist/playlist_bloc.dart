@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:mechanix_music/core/utils/app_logger.dart';
+import 'package:mechanix_music/core/utils/enums.dart';
 import 'package:mechanix_music/features/music/bloc/playlist/playlist_event.dart';
 import 'package:mechanix_music/features/music/bloc/playlist/playlist_state.dart';
 import 'package:mechanix_music/features/music/data/models/playlist.dart';
@@ -14,7 +15,8 @@ export 'playlist_state.dart';
 ///
 /// Edits (rename, add, remove, reorder) update the state right away and are
 /// then saved, so lists do not flicker while the .m3u8 files are written.
-/// Delete waits for the file, so a failure can be shown.
+/// Delete waits for the file, so a failure can be shown. Other failures
+/// are set as [PlaylistState.error].
 class PlaylistBloc extends Bloc<PlaylistEvent, PlaylistState> {
   PlaylistBloc({required PlaylistRepository repository})
     : _repository = repository,
@@ -56,7 +58,13 @@ class PlaylistBloc extends Bloc<PlaylistEvent, PlaylistState> {
       );
     } catch (e) {
       AppLogger.e('[PlaylistBloc] Loading playlists failed: $e');
-      emit(state.copyWith(isLoading: false));
+      emit(
+        state.copyWith(
+          isLoading: false,
+          loadFailed: true,
+          error: PlaylistErrorType.loadFailed,
+        ),
+      );
     }
   }
 
@@ -90,6 +98,7 @@ class PlaylistBloc extends Bloc<PlaylistEvent, PlaylistState> {
       event.created?.complete(created);
     } catch (e) {
       AppLogger.e('[PlaylistBloc] Creating a playlist failed: $e');
+      emit(state.copyWith(error: PlaylistErrorType.createFailed));
       event.created?.completeError(e);
     }
   }
@@ -115,6 +124,7 @@ class PlaylistBloc extends Bloc<PlaylistEvent, PlaylistState> {
       await save(updated);
     } catch (e) {
       AppLogger.e('[PlaylistBloc] Saving playlist $id failed: $e');
+      emit(state.copyWith(error: PlaylistErrorType.saveFailed));
       add(const PlaylistsRequested()); // back to what is stored
     }
   }

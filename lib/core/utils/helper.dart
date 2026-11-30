@@ -15,6 +15,7 @@ String songErrorMessage(AppLocalizations l10n, SongErrorType errorType) {
     SongErrorType.syncFailed => l10n.errorSyncFailed,
     SongErrorType.loadFailed => l10n.errorLoadFailed,
     SongErrorType.addSongsFailed => l10n.errorAddSongsFailed,
+    SongErrorType.openFailed => l10n.errorLibraryOpenFailed,
     SongErrorType.unknown => l10n.errorUnknown,
   };
 }

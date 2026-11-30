@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -72,7 +74,20 @@ class TrackMenu extends StatelessWidget {
       case TrackAction.addToPlaylist:
         showAddToPlaylistSheet(context, song);
       case TrackAction.favourite:
-        context.read<SongBloc>().add(SongToggleFavourite(song));
+        // The swiped row (and this context) is gone by the time saving
+        // fails: show the error from the screen.
+        final screen = ModalRoute.of(context)?.subtreeContext ?? context;
+        final done = Completer<void>();
+        context.read<SongBloc>().add(SongToggleFavourite(song, done: done));
+        unawaited(
+          done.future.catchError((_) {
+            if (!screen.mounted) return;
+            MechanixSnackbar.text(
+              position: MechanixSnackbarPosition.top,
+              text: l10n.favouriteFailed,
+            ).show(screen);
+          }),
+        );
       case TrackAction.share:
         // No share target on Mechanix OS yet: copy the file path instead.
         Clipboard.setData(ClipboardData(text: song.path));

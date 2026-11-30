@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:mechanix_music/core/exceptions/app_exceptions.dart';
 import 'package:mechanix_music/core/utils/app_logger.dart';
 import 'package:mechanix_music/core/utils/constants.dart';
 import 'package:mechanix_music/core/utils/enums.dart';
@@ -73,8 +74,8 @@ class SongBloc extends Bloc<SongEvent, SongState> {
       AppLogger.i('[SongBloc] Loading first page from cache');
       await _fetchPage(emit);
     } catch (e) {
+      // _fetchPage has shown the error.
       AppLogger.e('[SongBloc] Loading first page failed: $e');
-      emit(const SongError(SongErrorType.loadFailed));
       return;
     }
 
@@ -130,19 +131,12 @@ class SongBloc extends Bloc<SongEvent, SongState> {
   }
 
   /// Reloads the first page; [showSort] shows the new sort at once.
-  Future<void> _reload(
-    Emitter<SongState> emit, {
-    bool showSort = false,
-  }) async {
+  Future<void> _reload(Emitter<SongState> emit, {bool showSort = false}) async {
     _generation++;
     if (state case final SongLoaded current when showSort) {
       // No more pages of the old order.
       emit(
-        _loaded(
-          current.songs,
-          hasMore: false,
-          totalCount: current.totalCount,
-        ),
+        _loaded(current.songs, hasMore: false, totalCount: current.totalCount),
       );
     }
     try {
@@ -181,16 +175,13 @@ class SongBloc extends Bloc<SongEvent, SongState> {
 
       await _fetchPage(emit, previousSongs: previousSongs);
     } catch (e) {
+      // _fetchPage has shown the error.
       AppLogger.e('[SongBloc] SongLoadMore failed: $e');
-      emit(const SongError(SongErrorType.loadFailed));
     }
   }
 
   /// Puts the song at its place in the list.
-  Future<void> _onSongUpsert(
-    SongUpsert event,
-    Emitter<SongState> emit,
-  ) async {
+  Future<void> _onSongUpsert(SongUpsert event, Emitter<SongState> emit) async {
     final current = state;
     if (current is! SongLoaded) return;
 
@@ -251,10 +242,7 @@ class SongBloc extends Bloc<SongEvent, SongState> {
     return !hasMore || inOrder(song, old);
   }
 
-  Future<void> _onSongDelete(
-    SongDelete event,
-    Emitter<SongState> emit,
-  ) async {
+  Future<void> _onSongDelete(SongDelete event, Emitter<SongState> emit) async {
     final current = state;
     if (current is! SongLoaded) return;
 
@@ -298,7 +286,8 @@ class SongBloc extends Bloc<SongEvent, SongState> {
     }
   }
 
-  /// The list updates through [SongRepository.onSongChanged] (upsert).
+  /// The list updates through [SongRepository.onSongChanged] (upsert);
+  /// [SongToggleFavourite.done] reports a failure.
   Future<void> _onSongToggleFavourite(
     SongToggleFavourite event,
     Emitter<SongState> emit,
@@ -308,10 +297,15 @@ class SongBloc extends Bloc<SongEvent, SongState> {
         event.song.path,
         !event.song.isFavourite,
       );
+      event.done?.complete();
     } catch (e) {
       AppLogger.e('[SongBloc] SongToggleFavourite failed: $e');
+      event.done?.completeError(e);
     }
   }
+
+  static SongErrorType _errorType(Object e, SongErrorType otherwise) =>
+      e is LibraryOpenException ? SongErrorType.openFailed : otherwise;
 
   /// The page after [previousSongs]. Falls back to an earlier song when
   /// the last one has just left the index.
@@ -346,7 +340,7 @@ class SongBloc extends Bloc<SongEvent, SongState> {
     } catch (e) {
       AppLogger.e('[SongBloc] getSongs failed: $e');
       if (generation == _generation) {
-        emit(const SongError(SongErrorType.loadFailed));
+        emit(SongError(_errorType(e, SongErrorType.loadFailed)));
       }
       rethrow;
     }
@@ -355,7 +349,7 @@ class SongBloc extends Bloc<SongEvent, SongState> {
     } catch (e) {
       AppLogger.e('[SongBloc] getSongCount failed: $e');
       if (generation == _generation) {
-        emit(const SongError(SongErrorType.unknown));
+        emit(SongError(_errorType(e, SongErrorType.unknown)));
       }
       rethrow;
     }

@@ -19,7 +19,12 @@ class PlaylistsView extends StatelessWidget {
   Future<void> _create(BuildContext context) async {
     final created = Completer<Playlist>();
     context.read<PlaylistBloc>().add(PlaylistCreateRequested(created: created));
-    final playlist = await created.future;
+    final Playlist playlist;
+    try {
+      playlist = await created.future;
+    } catch (_) {
+      return; // Shown from PlaylistState.error.
+    }
     if (!context.mounted) return;
     await Navigator.of(context).push(
       MaterialPageRoute(
@@ -40,6 +45,31 @@ class PlaylistsView extends StatelessWidget {
           builder: (context, state) {
             if (state.isLoading) {
               return const Center(child: CircularProgressIndicator());
+            }
+            if (state.playlists.isEmpty && state.loadFailed) {
+              return Center(
+                key: const ValueKey('playlists_load_failed'),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 16,
+                  children: [
+                    Text(
+                      l10n.playlistsLoadFailed,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    MechanixButton.outline(
+                      key: const ValueKey('playlists_retry'),
+                      size: ButtonSize.medium,
+                      labelText: Text(l10n.retry.toUpperCase()),
+                      onPressed: () => context.read<PlaylistBloc>().add(
+                        const PlaylistsRequested(),
+                      ),
+                    ),
+                  ],
+                ),
+              );
             }
             if (state.playlists.isEmpty) {
               return Center(

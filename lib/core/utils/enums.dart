@@ -1,4 +1,13 @@
-enum SongErrorType { syncFailed, loadFailed, addSongsFailed, unknown }
+enum SongErrorType {
+  syncFailed,
+  loadFailed,
+  addSongsFailed,
+  openFailed,
+  unknown,
+}
+
+/// Why a playlist change did not go through.
+enum PlaylistErrorType { loadFailed, saveFailed, createFailed }
 
 enum PlaybackStatus { initial, loading, playing, paused, stopped, failure }
 

@@ -695,7 +695,10 @@ void main() {
         _FlakyIndex(1)..putAll([makeSong('1', '/a.mp3', 'A')]),
       );
 
-      await expectLater(repo.getSongCount(), throwsException);
+      await expectLater(
+        repo.getSongCount(),
+        throwsA(isA<LibraryOpenException>()),
+      );
       expect(await repo.getSongCount(), 1);
       await repo.close();
     });

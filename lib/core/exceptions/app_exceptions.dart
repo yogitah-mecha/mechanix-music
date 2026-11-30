@@ -19,3 +19,14 @@ class PlaybackException implements Exception {
 class PlaybackFileNotFoundException extends PlaybackException {
   PlaybackFileNotFoundException([super.message = 'Playback file not found.']);
 }
+
+/// The library index could not be opened.
+class LibraryOpenException implements Exception {
+  final String message;
+  LibraryOpenException([
+    this.message = 'The music library could not be opened.',
+  ]);
+
+  @override
+  String toString() => message;
+}

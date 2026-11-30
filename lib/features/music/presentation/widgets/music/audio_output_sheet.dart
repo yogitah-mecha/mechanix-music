@@ -30,6 +30,9 @@ class AudioOutputSheet extends StatefulWidget {
 
 class _AudioOutputSheetState extends State<AudioOutputSheet> {
   List<AudioOutput>? _outputs;
+
+  /// PulseAudio could not be reached.
+  bool _failed = false;
   bool _switching = false;
   StreamSubscription<void>? _changesSub;
 
@@ -37,9 +40,6 @@ class _AudioOutputSheetState extends State<AudioOutputSheet> {
   void initState() {
     super.initState();
     _load();
-    // Outputs plugged in or removed (e.g. a Bluetooth speaker) and output
-    // changes made in Settings show up while the sheet is open.
-    _changesSub = widget.service.changes.listen((_) => _load());
   }
 
   @override
@@ -49,8 +49,26 @@ class _AudioOutputSheetState extends State<AudioOutputSheet> {
   }
 
   Future<void> _load() async {
-    final outputs = await widget.service.getOutputs();
-    if (mounted) setState(() => _outputs = outputs);
+    final List<AudioOutput> outputs;
+    try {
+      outputs = await widget.service.getOutputs();
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _outputs = outputs;
+      _failed = false;
+    });
+    // Outputs plugged in or removed (e.g. a Bluetooth speaker) and output
+    // changes made in Settings show up while the sheet is open.
+    _changesSub ??= widget.service.changes.listen((_) => _load());
+  }
+
+  void _retry() {
+    setState(() => _failed = false);
+    _load();
   }
 
   Future<void> _select(AudioOutput output) async {
@@ -123,7 +141,29 @@ class _AudioOutputSheetState extends State<AudioOutputSheet> {
               ],
             ),
           ),
-          if (outputs == null)
+          if (_failed)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(28, 0, 28, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                spacing: 16,
+                children: [
+                  Text(
+                    l10n.audioServiceUnavailable,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  MechanixButton.outline(
+                    key: const ValueKey('audio_output_retry'),
+                    size: ButtonSize.medium,
+                    labelText: Text(l10n.retry.toUpperCase()),
+                    onPressed: _retry,
+                  ),
+                ],
+              ),
+            )
+          else if (outputs == null)
             const Padding(
               padding: EdgeInsets.all(24),
               child: Center(child: CircularProgressIndicator()),

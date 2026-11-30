@@ -57,7 +57,7 @@ class AudioOutputService {
   }
 
   /// All outputs, the current (default) one marked [AudioOutput.isSelected].
-  /// Empty when PulseAudio cannot be reached.
+  /// Throws when PulseAudio cannot be reached.
   Future<List<AudioOutput>> getOutputs() async {
     try {
       await _ensureConnected();
@@ -69,7 +69,7 @@ class AudioOutputService {
       ];
     } catch (e) {
       AppLogger.e('[AudioOutputService] Listing outputs failed: $e');
-      return const [];
+      rethrow;
     }
   }
 

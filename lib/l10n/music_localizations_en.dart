@@ -297,4 +297,22 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get audioOutputFailed => 'Could not switch the audio output';
+
+  @override
+  String get errorLibraryOpenFailed => 'Could not open the music library';
+
+  @override
+  String get favouriteFailed => 'Could not update Favourites';
+
+  @override
+  String get playlistsLoadFailed => 'Could not load playlists';
+
+  @override
+  String get playlistSaveFailed => 'Could not save the playlist';
+
+  @override
+  String get playlistCreateFailed => 'Could not create a playlist';
+
+  @override
+  String get audioServiceUnavailable => 'Could not reach the sound service';
 }

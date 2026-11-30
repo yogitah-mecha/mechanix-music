@@ -34,7 +34,24 @@ class AllTracksView extends StatelessWidget {
           ),
           SongError(:final errorType) => Center(
             key: const ValueKey('all_tracks_error'),
-            child: Text(songErrorMessage(l10n, errorType), style: messageStyle),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 16,
+              children: [
+                Text(
+                  songErrorMessage(l10n, errorType),
+                  textAlign: TextAlign.center,
+                  style: messageStyle,
+                ),
+                MechanixButton.outline(
+                  key: const ValueKey('all_tracks_retry'),
+                  size: ButtonSize.medium,
+                  labelText: Text(l10n.retry.toUpperCase()),
+                  onPressed: () =>
+                      context.read<SongBloc>().add(const SongInitialized()),
+                ),
+              ],
+            ),
           ),
           SongLoaded(:final songs, :final scan) when songs.isEmpty => Center(
             key: const ValueKey('all_tracks_empty'),

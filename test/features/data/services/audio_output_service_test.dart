@@ -87,10 +87,10 @@ void main() {
     verify(() => client.setDefaultSink(jbl)).called(1);
   });
 
-  test('no outputs when PulseAudio cannot be reached', () async {
+  test('throws when PulseAudio cannot be reached', () async {
     when(() => client.initialize()).thenThrow(Exception('no server'));
 
-    expect(await service.getOutputs(), isEmpty);
+    await expectLater(service.getOutputs(), throwsException);
   });
 
   test('a failed connection is retried', () async {
@@ -99,7 +99,7 @@ void main() {
       if (attempts++ == 0) throw Exception('not yet');
     });
 
-    expect(await service.getOutputs(), isEmpty);
+    await expectLater(service.getOutputs(), throwsException);
     expect(await service.getOutputs(), hasLength(3));
   });
 

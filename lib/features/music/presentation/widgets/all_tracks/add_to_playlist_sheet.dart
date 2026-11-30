@@ -2,6 +2,7 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:mechanix_music/core/utils/app_logger.dart';
 import 'package:mechanix_music/core/utils/icons.dart';
 import 'package:mechanix_music/features/music/bloc/playlist/playlist_bloc.dart';
 import 'package:mechanix_music/features/music/data/models/playlist_model.dart';
@@ -67,10 +68,27 @@ class _AddToPlaylistSheetState extends State<AddToPlaylistSheet> {
     super.dispose();
   }
 
+  /// Shown from the sheet: it goes to the root overlay, so it stays after
+  /// the sheet closes.
+  void _notify(String text) => MechanixSnackbar.text(
+    position: MechanixSnackbarPosition.top,
+    text: text,
+  ).show(context);
+
   Future<void> _load() async {
+    final List<PlaylistModel> stored;
+    try {
+      stored = await widget.repository.getPlaylists();
+    } catch (e) {
+      AppLogger.e('[AddToPlaylistSheet] Loading playlists failed: $e');
+      if (!mounted) return;
+      setState(() => _playlists = const []);
+      _notify(AppLocalizations.of(context)!.playlistsLoadFailed);
+      return;
+    }
     // Favourites has its own menu option, so only user playlists are listed.
     final playlists = [
-      for (final playlist in await widget.repository.getPlaylists())
+      for (final playlist in stored)
         if (!playlist.isFixed) playlist,
     ];
     if (!mounted) return;
@@ -88,7 +106,14 @@ class _AddToPlaylistSheetState extends State<AddToPlaylistSheet> {
     final name = _nameController.text.trim();
     if (name.isEmpty) return;
 
-    final playlist = await widget.repository.createPlaylist(name);
+    final PlaylistModel playlist;
+    try {
+      playlist = await widget.repository.createPlaylist(name);
+    } catch (e) {
+      AppLogger.e('[AddToPlaylistSheet] Creating a playlist failed: $e');
+      if (mounted) _notify(AppLocalizations.of(context)!.playlistCreateFailed);
+      return;
+    }
     if (!mounted) return;
     setState(() {
       final playlists = _playlists ?? [];
@@ -107,18 +132,22 @@ class _AddToPlaylistSheetState extends State<AddToPlaylistSheet> {
     // Only adds: the song stays in the playlists it is already in (their
     // boxes start unticked, so they are not a request to remove it).
     final path = widget.song.path;
-    await widget.repository.setSongPlaylists(path, {
-      ..._selected,
-      for (final playlist in _playlists ?? const <PlaylistModel>[])
-        if (playlist.songPaths.contains(path)) playlist.id,
-    });
+    final l10n = AppLocalizations.of(context)!;
+    try {
+      await widget.repository.setSongPlaylists(path, {
+        ..._selected,
+        for (final playlist in _playlists ?? const <PlaylistModel>[])
+          if (playlist.songPaths.contains(path)) playlist.id,
+      });
+    } catch (e) {
+      AppLogger.e('[AddToPlaylistSheet] Saving playlists failed: $e');
+      if (!mounted) return;
+      setState(() => _saving = false);
+      _notify(l10n.playlistSaveFailed);
+      return;
+    }
     if (!mounted) return;
-    // Shown from the sheet: it goes to the root overlay, so it stays after
-    // the sheet closes.
-    MechanixSnackbar.text(
-      position: MechanixSnackbarPosition.top,
-      text: AppLocalizations.of(context)!.playlistsUpdated,
-    ).show(context);
+    _notify(l10n.playlistsUpdated);
     Navigator.of(context).pop(true);
   }
 

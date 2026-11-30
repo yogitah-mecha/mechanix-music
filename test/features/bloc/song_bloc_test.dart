@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mechanix_music/core/exceptions/app_exceptions.dart';
 import 'package:mechanix_music/core/utils/enums.dart';
 import 'package:mechanix_music/features/music/bloc/song_bloc.dart';
 import 'package:mechanix_music/features/music/bloc/song_event.dart';
@@ -151,6 +152,24 @@ void main() {
       expect: () => [
         const SongLoading(),
         SongLoaded(songs: fullPage, hasMore: true, totalCount: 50),
+      ],
+    );
+
+    blocTest<SongBloc, SongState>(
+      'reports openFailed when the library cannot be opened',
+      setUp: () {
+        when(
+          () => repository.syncInitialSongLibrary(),
+        ).thenAnswer((_) async => false);
+        when(
+          () => repository.getSongs(limit: 20),
+        ).thenThrow(LibraryOpenException('index locked'));
+      },
+      build: buildBloc,
+      act: (bloc) => bloc.add(const SongInitialized()),
+      expect: () => [
+        const SongLoading(),
+        const SongError(SongErrorType.openFailed),
       ],
     );
 
@@ -688,6 +707,19 @@ void main() {
         () => repository.setFavourite(songs(1).first.path, false),
       ).called(1),
     );
+
+    test('completes done with the error when saving fails', () async {
+      when(
+        () => repository.setFavourite(any(), any()),
+      ).thenThrow(Exception('read-only'));
+      final bloc = buildBloc();
+      final done = Completer<void>();
+
+      bloc.add(SongToggleFavourite(songs(1).first, done: done));
+
+      await expectLater(done.future, throwsException);
+      await bloc.close();
+    });
   });
 
   group('sort', () {
