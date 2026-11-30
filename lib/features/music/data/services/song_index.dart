@@ -49,6 +49,10 @@ abstract class SongIndex {
     SongSort sort = SongSort.title,
   });
 
+  /// The path of every song, in [compareSongs] order for [sort]. Reads no
+  /// song data (or artwork), so it is cheap for the whole library.
+  Future<List<String>> listPaths({SongSort sort = SongSort.title});
+
   /// Songs at [paths], in the same order. Unknown paths are skipped.
   Future<List<SongModel>> getByPaths(List<String> paths);
 

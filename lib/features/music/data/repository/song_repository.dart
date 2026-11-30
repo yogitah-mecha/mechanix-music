@@ -15,6 +15,13 @@ abstract class SongRepository {
   });
 
   Future<int> getSongCount();
+
+  /// The path of every song in [sort] order (no song data is read).
+  Future<List<String>> getSongPaths({SongSort sort = SongSort.title});
+
+  /// The library's songs changed (added, updated, removed or moved).
+  Stream<void> get onLibraryChanged;
+
   Stream<SongChange> get onSongChanged;
 
   /// Paths of songs that left the library because their file is gone

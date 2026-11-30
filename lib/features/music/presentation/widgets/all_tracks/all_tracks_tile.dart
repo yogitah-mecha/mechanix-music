@@ -3,8 +3,6 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:mechanix_music/features/music/bloc/player/player_bloc.dart';
 import 'package:mechanix_music/features/music/bloc/player/player_event.dart';
 import 'package:mechanix_music/features/music/bloc/player/player_state.dart';
-import 'package:mechanix_music/features/music/bloc/song_bloc.dart';
-import 'package:mechanix_music/features/music/bloc/song_state.dart';
 import 'package:mechanix_music/features/music/data/models/song_model.dart';
 import 'package:mechanix_music/features/music/presentation/widgets/all_tracks/track_artwork.dart';
 import 'package:mechanix_music/features/music/presentation/widgets/all_tracks/track_menu.dart';
@@ -17,21 +15,9 @@ class AllTracksTile extends StatelessWidget {
 
   final SongModel song;
 
-  void _play(BuildContext context) {
-    final playback = context.read<PlaybackBloc>();
-    final library = context.read<SongBloc>().state;
-
-    // Play from the library order (the queue may hold a folder's songs).
-    if (library is SongLoaded) {
-      playback.add(
-        PlaybackListUpdated(
-          library.songs,
-          unloadedCount: library.unloadedCount,
-        ),
-      );
-    }
-    playback.add(PlaybackPlay(song));
-  }
+  /// Plays from the library order (the queue may hold a folder's songs).
+  void _play(BuildContext context) =>
+      context.read<PlaybackBloc>().add(PlaybackPlayFromLibrary(song));
 
   @override
   Widget build(BuildContext context) {

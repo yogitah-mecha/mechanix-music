@@ -91,16 +91,27 @@ class TantivySongIndex implements SongIndex {
     final tracks = await tantivy.listDocuments(
       afterPath: afterPath,
       limit: BigInt.from(limit),
-      sort: switch (sort) {
-        SongSort.title => tantivy.SortOrder.title,
-        SongSort.artist => tantivy.SortOrder.artist,
-        SongSort.dateAdded => tantivy.SortOrder.dateAdded,
-        SongSort.duration => tantivy.SortOrder.duration,
-      },
+      sort: _sortOrder(sort),
       descending: sort.descending,
     );
     return _toSongs(tracks);
   }
+
+  @override
+  Future<List<String>> listPaths({SongSort sort = SongSort.title}) async {
+    await open();
+    return tantivy.listPaths(
+      sort: _sortOrder(sort),
+      descending: sort.descending,
+    );
+  }
+
+  static tantivy.SortOrder _sortOrder(SongSort sort) => switch (sort) {
+    SongSort.title => tantivy.SortOrder.title,
+    SongSort.artist => tantivy.SortOrder.artist,
+    SongSort.dateAdded => tantivy.SortOrder.dateAdded,
+    SongSort.duration => tantivy.SortOrder.duration,
+  };
 
   @override
   Future<List<SongModel>> getByPaths(List<String> paths) async {

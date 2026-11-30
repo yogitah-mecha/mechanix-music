@@ -11,9 +11,12 @@ import 'package:mechanix_music/features/music/bloc/player/player_state.dart';
 import 'package:mechanix_music/features/music/bloc/song_bloc.dart';
 import 'package:mechanix_music/features/music/bloc/song_event.dart';
 import 'package:mechanix_music/features/music/bloc/song_state.dart';
+import 'package:mechanix_music/features/music/data/models/playback_session.dart';
+import 'package:mechanix_music/features/music/data/models/song_change.dart';
 import 'package:mechanix_music/features/music/data/models/song_model.dart';
 import 'package:mechanix_music/features/music/data/repository/playback_repository.dart';
 import 'package:mechanix_music/features/music/data/repository/song_repository.dart';
+import 'package:mechanix_music/features/music/data/services/session_store.dart';
 import 'package:mocktail/mocktail.dart';
 
 class MockPlaybackRepository extends Mock implements PlaybackRepository {}
@@ -22,6 +25,27 @@ class MockSongBloc extends MockBloc<SongEvent, SongState> implements SongBloc {}
 
 class MockSongRepository extends Mock implements SongRepository {}
 
+/// A [SessionStore] in memory: [load] answers [loaded] (or waits for
+/// [loading]), saves are recorded.
+class MemorySessionStore extends SessionStore {
+  MemorySessionStore({this.loaded, this.loading});
+
+  PlaybackSession? loaded;
+  Completer<PlaybackSession?>? loading;
+  final players = <SessionPlayer>[];
+  final queues = <SessionQueue>[];
+
+  @override
+  Future<PlaybackSession?> load() async =>
+      loading != null ? loading!.future : loaded;
+
+  @override
+  Future<void> savePlayer(SessionPlayer player) async => players.add(player);
+
+  @override
+  Future<void> saveQueue(SessionQueue queue) async => queues.add(queue);
+}
+
 SongModel song(String id) => SongModel(
   id: id,
   path: '/$id.mp3',
@@ -29,11 +53,20 @@ SongModel song(String id) => SongModel(
   artist: 'artist-$id',
 );
 
-// Shared instances so PlaybackState equality (which compares SongModel by
-// identity, as SongModel is not Equatable) is stable across tests.
-final list5 = List.generate(5, (i) => song('$i'));
+List<String> paths(Iterable<SongModel> songs) => [
+  for (final s in songs) s.path,
+];
+
+// Shared instances: PlaybackState compares SongModel by identity (it is not
+// Equatable), and the bloc loads songs by path from [byPath].
 final list10 = List.generate(10, (i) => song('$i'));
+final list5 = list10.sublist(0, 5);
 final outsider = song('outsider');
+final byPath = {
+  for (final s in [...list10, outsider]) s.path: s,
+};
+final p5 = paths(list5);
+final p10 = paths(list10);
 
 void main() {
   late MockPlaybackRepository repo;
@@ -43,15 +76,23 @@ void main() {
   late StreamController<Duration> durationController;
   late StreamController<void> completeController;
   late StreamController<List<String>> removedController;
+  late StreamController<SongChange> changedController;
+  late StreamController<void> libraryController;
 
   setUpAll(() {
     registerFallbackValue(Duration.zero);
     registerFallbackValue(<String>[]);
+    registerFallbackValue(SongSort.title);
   });
 
   void configureSongBloc(SongState initial) {
     whenListen(songBloc, songStateController.stream, initialState: initial);
   }
+
+  /// The library order [getSongPaths] returns.
+  void libraryIs(List<String> order) => when(
+    () => songRepo.getSongPaths(sort: any(named: 'sort')),
+  ).thenAnswer((_) async => order);
 
   setUp(() {
     repo = MockPlaybackRepository();
@@ -61,6 +102,8 @@ void main() {
     durationController = StreamController<Duration>.broadcast();
     completeController = StreamController<void>.broadcast();
     removedController = StreamController<List<String>>.broadcast();
+    changedController = StreamController<SongChange>.broadcast();
+    libraryController = StreamController<void>.broadcast();
 
     var isPlaying = false;
     when(() => repo.isPlaying).thenAnswer((_) => isPlaying);
@@ -86,12 +129,29 @@ void main() {
     });
     when(() => repo.dispose()).thenAnswer((_) async {});
     when(() => repo.getDuration()).thenAnswer((_) async => null);
+    when(() => repo.prepare(any())).thenAnswer((_) async {});
+    when(
+      () => repo.getCurrentPosition(),
+    ).thenAnswer((_) async => Duration.zero);
 
     when(() => songBloc.songRepository).thenReturn(songRepo);
     when(
       () => songRepo.onSongsRemoved,
     ).thenAnswer((_) => removedController.stream);
+    when(
+      () => songRepo.onSongChanged,
+    ).thenAnswer((_) => changedController.stream);
+    when(
+      () => songRepo.onLibraryChanged,
+    ).thenAnswer((_) => libraryController.stream);
     when(() => songRepo.deleteSongByPath(any())).thenAnswer((_) async {});
+    when(() => songRepo.getSongsByPaths(any())).thenAnswer(
+      (invocation) async => [
+        for (final path in invocation.positionalArguments.first as List<String>)
+          ?byPath[path],
+      ],
+    );
+    libraryIs(p5);
 
     configureSongBloc(const SongInitial());
   });
@@ -101,27 +161,32 @@ void main() {
     await durationController.close();
     await completeController.close();
     await removedController.close();
+    await changedController.close();
+    await libraryController.close();
   });
 
   PlaybackBloc buildBloc() => PlaybackBloc(repo, songBloc);
 
   group('construction', () {
-    test('starts with an empty playback list when SongBloc is not loaded', () {
+    test('starts with an empty queue when SongBloc is not loaded', () {
       final bloc = buildBloc();
       addTearDown(bloc.close);
 
       expect(bloc.state.status, PlaybackStatus.initial);
-      expect(bloc.state.playbackList, isEmpty);
+      expect(bloc.state.order, isEmpty);
       expect(bloc.state.song, isNull);
+      verifyNever(() => songRepo.getSongPaths(sort: any(named: 'sort')));
     });
 
-    test('seeds the playback list from a loaded SongBloc', () {
-      configureSongBloc(SongLoaded(songs: list5, hasMore: false));
+    test('reads the library order when SongBloc is loaded', () async {
+      configureSongBloc(SongLoaded(songs: list5, hasMore: true));
 
       final bloc = buildBloc();
       addTearDown(bloc.close);
+      await pumpEventQueue();
 
-      expect(bloc.state.playbackList, list5);
+      expect(bloc.state.order, p5);
+      expect(bloc.state.followsLibrary, isTrue);
     });
   });
 
@@ -132,20 +197,20 @@ void main() {
     blocTest<PlaybackBloc, PlaybackState>(
       'emits [loading, playing] and plays the selected song',
       build: buildBloc,
-      seed: () => PlaybackState(playbackList: list5),
+      seed: () => PlaybackState(order: p5),
       act: (bloc) => bloc.add(PlaybackPlay(list5[2])),
       wait: const Duration(milliseconds: 450),
       expect: () => [
         PlaybackState(
           status: PlaybackStatus.loading,
           song: list5[2],
-          playbackList: list5,
+          order: p5,
           currentIndex: 2,
         ),
         PlaybackState(
           status: PlaybackStatus.playing,
           song: list5[2],
-          playbackList: list5,
+          order: p5,
           currentIndex: 2,
         ),
       ],
@@ -153,39 +218,62 @@ void main() {
     );
 
     blocTest<PlaybackBloc, PlaybackState>(
-      'uses index -1 when the song is not in the playback list',
+      'uses index -1 when the song is not in the queue',
       build: buildBloc,
-      seed: () => PlaybackState(playbackList: list5),
+      seed: () => PlaybackState(order: p5),
       act: (bloc) => bloc.add(PlaybackPlay(outsider)),
       wait: const Duration(milliseconds: 450),
       expect: () => [
         PlaybackState(
           status: PlaybackStatus.loading,
           song: outsider,
-          playbackList: list5,
+          order: p5,
           currentIndex: -1,
         ),
         PlaybackState(
           status: PlaybackStatus.playing,
           song: outsider,
-          playbackList: list5,
+          order: p5,
           currentIndex: -1,
         ),
       ],
     );
 
     blocTest<PlaybackBloc, PlaybackState>(
+      'plays a song by path',
+      build: buildBloc,
+      seed: () => PlaybackState(order: p5),
+      act: (bloc) => bloc.add(PlaybackPlayPath(list5[3].path)),
+      wait: const Duration(milliseconds: 450),
+      verify: (bloc) {
+        verify(() => repo.play(list5[3].path)).called(1);
+        expect(bloc.state.song, same(list5[3]));
+        expect(bloc.state.currentIndex, 3);
+      },
+    );
+
+    blocTest<PlaybackBloc, PlaybackState>(
+      'plays nothing for a path that is not in the library',
+      build: buildBloc,
+      seed: () => PlaybackState(order: p5),
+      act: (bloc) => bloc.add(const PlaybackPlayPath('/gone.mp3')),
+      wait: const Duration(milliseconds: 450),
+      expect: () => const <PlaybackState>[],
+      verify: (_) => verifyNever(() => repo.play(any())),
+    );
+
+    blocTest<PlaybackBloc, PlaybackState>(
       'emits [loading, failure] when the repository throws',
       setUp: () => when(() => repo.play(any())).thenThrow(Exception('boom')),
       build: buildBloc,
-      seed: () => PlaybackState(playbackList: list5),
+      seed: () => PlaybackState(order: p5),
       act: (bloc) => bloc.add(PlaybackPlay(list5[2])),
       wait: const Duration(milliseconds: 450),
       expect: () => [
         PlaybackState(
           status: PlaybackStatus.loading,
           song: list5[2],
-          playbackList: list5,
+          order: p5,
           currentIndex: 2,
         ),
         isA<PlaybackState>()
@@ -207,14 +295,14 @@ void main() {
         ).thenAnswer((_) async => {list5[2].path});
       },
       build: buildBloc,
-      seed: () => PlaybackState(playbackList: list5),
+      seed: () => PlaybackState(order: p5),
       act: (bloc) => bloc.add(PlaybackPlay(list5[2])),
       wait: const Duration(milliseconds: 450),
       expect: () => [
         PlaybackState(
           status: PlaybackStatus.loading,
           song: list5[2],
-          playbackList: list5,
+          order: p5,
           currentIndex: 2,
         ),
         isA<PlaybackState>()
@@ -241,6 +329,33 @@ void main() {
     );
 
     blocTest<PlaybackBloc, PlaybackState>(
+      'checks a limited number of songs for missing files at once',
+      setUp: () {
+        when(
+          () => repo.play(any()),
+        ).thenThrow(PlaybackFileNotFoundException('File not found'));
+        when(
+          () => songRepo.removeMissingSongs(any()),
+        ).thenAnswer((_) => removal.future);
+      },
+      build: buildBloc,
+      seed: () =>
+          PlaybackState(order: [for (var i = 0; i < 200; i++) '/many/$i.mp3']),
+      act: (bloc) => bloc.add(PlaybackPlay(song('first'))),
+      wait: const Duration(milliseconds: 450),
+      verify: (_) {
+        final checked =
+            verify(
+                  () => songRepo.removeMissingSongs(captureAny()),
+                ).captured.single
+                as List<String>;
+        // The song itself and the next 50.
+        expect(checked, hasLength(51));
+        expect(checked.first, '/first.mp3');
+      },
+    );
+
+    blocTest<PlaybackBloc, PlaybackState>(
       'skips every missing song at once, with one failure',
       setUp: () {
         when(
@@ -251,7 +366,7 @@ void main() {
         ).thenAnswer((_) async => {list5[2].path, list5[3].path});
       },
       build: buildBloc,
-      seed: () => PlaybackState(playbackList: list5),
+      seed: () => PlaybackState(order: p5),
       act: (bloc) => bloc.add(PlaybackPlay(list5[2])),
       wait: const Duration(milliseconds: 950),
       verify: (bloc) {
@@ -272,7 +387,7 @@ void main() {
         ).thenAnswer((_) => removal.future);
       },
       build: buildBloc,
-      seed: () => PlaybackState(playbackList: list5),
+      seed: () => PlaybackState(order: p5),
       act: (bloc) async {
         bloc.add(PlaybackPlay(list5[2]));
         await Future<void>.delayed(const Duration(milliseconds: 450));
@@ -298,7 +413,7 @@ void main() {
         ).thenAnswer((_) async => {list5[3].path, list5[4].path});
       },
       build: buildBloc,
-      seed: () => PlaybackState(playbackList: list5),
+      seed: () => PlaybackState(order: p5),
       act: (bloc) => bloc.add(PlaybackPlay(list5[3])),
       wait: const Duration(milliseconds: 450),
       verify: (bloc) => expect(bloc.state.status, PlaybackStatus.stopped),
@@ -312,7 +427,7 @@ void main() {
       seed: () => PlaybackState(
         status: PlaybackStatus.playing,
         song: list5[1],
-        playbackList: list5,
+        order: p5,
         currentIndex: 1,
       ),
       act: (bloc) => bloc.add(const PlaybackPause()),
@@ -320,7 +435,7 @@ void main() {
         PlaybackState(
           status: PlaybackStatus.paused,
           song: list5[1],
-          playbackList: list5,
+          order: p5,
           currentIndex: 1,
         ),
       ],
@@ -407,9 +522,8 @@ void main() {
       songDuration: length,
     );
 
-    void positionAt(Duration position) => when(
-      () => repo.getCurrentPosition(),
-    ).thenAnswer((_) async => position);
+    void positionAt(Duration position) =>
+        when(() => repo.getCurrentPosition()).thenAnswer((_) async => position);
 
     blocTest<PlaybackBloc, PlaybackState>(
       'seeks from the current position',
@@ -468,17 +582,21 @@ void main() {
 
   group('PlaybackStop', () {
     blocTest<PlaybackBloc, PlaybackState>(
-      'resets to a stopped state on success',
+      'stops and keeps the queue, to play again from its start',
       build: buildBloc,
       seed: () => PlaybackState(
         status: PlaybackStatus.playing,
         song: list5[2],
-        playbackList: list5,
+        order: p5,
         currentIndex: 2,
+        playNext: [outsider.path],
       ),
       act: (bloc) => bloc.add(const PlaybackStop()),
-      expect: () => const [PlaybackState(status: PlaybackStatus.stopped)],
-      verify: (_) => verify(() => repo.stop()).called(1),
+      expect: () => [PlaybackState(status: PlaybackStatus.stopped, order: p5)],
+      verify: (bloc) {
+        verify(() => repo.stop()).called(1);
+        expect(bloc.state.upNext, p5);
+      },
     );
 
     blocTest<PlaybackBloc, PlaybackState>(
@@ -499,12 +617,12 @@ void main() {
 
   group('PlaybackPlayNext', () {
     blocTest<PlaybackBloc, PlaybackState>(
-      'plays the next song without requesting more when far from the end',
+      'plays the next song',
       build: buildBloc,
       seed: () => PlaybackState(
         status: PlaybackStatus.playing,
         song: list10[0],
-        playbackList: list10,
+        order: p10,
         currentIndex: 0,
       ),
       act: (bloc) => bloc.add(const PlaybackPlayNext()),
@@ -513,48 +631,17 @@ void main() {
         PlaybackState(
           status: PlaybackStatus.loading,
           song: list10[1],
-          playbackList: list10,
+          order: p10,
           currentIndex: 1,
         ),
         PlaybackState(
           status: PlaybackStatus.playing,
           song: list10[1],
-          playbackList: list10,
+          order: p10,
           currentIndex: 1,
         ),
       ],
-      verify: (_) {
-        verify(() => repo.play(list10[1].path)).called(1);
-        verifyNever(() => songBloc.add(const SongLoadMore()));
-      },
-    );
-
-    blocTest<PlaybackBloc, PlaybackState>(
-      'requests more songs from SongBloc when near the end of the list',
-      build: buildBloc,
-      seed: () => PlaybackState(
-        status: PlaybackStatus.playing,
-        song: list5[2],
-        playbackList: list5,
-        currentIndex: 2,
-      ),
-      act: (bloc) => bloc.add(const PlaybackPlayNext()),
-      wait: const Duration(milliseconds: 450),
-      expect: () => [
-        PlaybackState(
-          status: PlaybackStatus.loading,
-          song: list5[3],
-          playbackList: list5,
-          currentIndex: 3,
-        ),
-        PlaybackState(
-          status: PlaybackStatus.playing,
-          song: list5[3],
-          playbackList: list5,
-          currentIndex: 3,
-        ),
-      ],
-      verify: (_) => verify(() => songBloc.add(const SongLoadMore())).called(1),
+      verify: (_) => verify(() => repo.play(list10[1].path)).called(1),
     );
 
     blocTest<PlaybackBloc, PlaybackState>(
@@ -563,7 +650,7 @@ void main() {
       seed: () => PlaybackState(
         status: PlaybackStatus.playing,
         song: list5[4],
-        playbackList: list5,
+        order: p5,
         currentIndex: 4,
       ),
       act: (bloc) => bloc.add(const PlaybackPlayNext()),
@@ -579,7 +666,7 @@ void main() {
       seed: () => PlaybackState(
         status: PlaybackStatus.playing,
         song: list10[0],
-        playbackList: list10,
+        order: p10,
         currentIndex: 0,
       ),
       act: (bloc) => bloc.add(const PlaybackPlayNext()),
@@ -588,7 +675,7 @@ void main() {
         PlaybackState(
           status: PlaybackStatus.loading,
           song: list10[1],
-          playbackList: list10,
+          order: p10,
           currentIndex: 1,
         ),
         isA<PlaybackState>().having(
@@ -597,6 +684,21 @@ void main() {
           PlaybackStatus.failure,
         ),
       ],
+    );
+
+    blocTest<PlaybackBloc, PlaybackState>(
+      'loads the next song by path once',
+      build: buildBloc,
+      seed: () => PlaybackState(
+        status: PlaybackStatus.playing,
+        song: list10[0],
+        order: p10,
+        currentIndex: 0,
+      ),
+      act: (bloc) => bloc.add(const PlaybackPlayNext()),
+      wait: const Duration(milliseconds: 450),
+      verify: (_) =>
+          verify(() => songRepo.getSongsByPaths([list10[1].path])).called(1),
     );
   });
 
@@ -607,7 +709,7 @@ void main() {
       seed: () => PlaybackState(
         status: PlaybackStatus.playing,
         song: list5[2],
-        playbackList: list5,
+        order: p5,
         currentIndex: 2,
       ),
       act: (bloc) => bloc.add(const PlaybackPlayPrevious()),
@@ -616,13 +718,13 @@ void main() {
         PlaybackState(
           status: PlaybackStatus.loading,
           song: list5[1],
-          playbackList: list5,
+          order: p5,
           currentIndex: 1,
         ),
         PlaybackState(
           status: PlaybackStatus.playing,
           song: list5[1],
-          playbackList: list5,
+          order: p5,
           currentIndex: 1,
         ),
       ],
@@ -635,7 +737,7 @@ void main() {
       seed: () => PlaybackState(
         status: PlaybackStatus.playing,
         song: list5[0],
-        playbackList: list5,
+        order: p5,
         currentIndex: 0,
       ),
       act: (bloc) => bloc.add(const PlaybackPlayPrevious()),
@@ -651,7 +753,7 @@ void main() {
       seed: () => PlaybackState(
         status: PlaybackStatus.playing,
         song: list5[2],
-        playbackList: list5,
+        order: p5,
         currentIndex: 2,
       ),
       act: (bloc) => bloc.add(const PlaybackPlayPrevious()),
@@ -660,7 +762,7 @@ void main() {
         PlaybackState(
           status: PlaybackStatus.loading,
           song: list5[1],
-          playbackList: list5,
+          order: p5,
           currentIndex: 1,
         ),
         isA<PlaybackState>().having(
@@ -672,54 +774,105 @@ void main() {
     );
   });
 
-  group('PlaybackListUpdated', () {
+  group('queue sources', () {
     blocTest<PlaybackBloc, PlaybackState>(
-      'only syncs the list when nothing is playing yet',
+      'playing from All tracks queues the whole library',
       build: buildBloc,
-      seed: () => PlaybackState(playbackList: [list5[0]]),
-      act: (bloc) => bloc.add(PlaybackListUpdated([list5[0], list5[1]])),
+      act: (bloc) => bloc.add(PlaybackPlayFromLibrary(list5[2])),
+      wait: const Duration(milliseconds: 450),
       expect: () => [
-        PlaybackState(playbackList: [list5[0], list5[1]]),
+        PlaybackState(order: p5),
+        PlaybackState(
+          status: PlaybackStatus.loading,
+          song: list5[2],
+          order: p5,
+          currentIndex: 2,
+        ),
+        PlaybackState(
+          status: PlaybackStatus.playing,
+          song: list5[2],
+          order: p5,
+          currentIndex: 2,
+        ),
       ],
     );
 
     blocTest<PlaybackBloc, PlaybackState>(
-      'updates the list and corrects the current index when the song remains',
+      'reads the library in the All tracks sort',
+      setUp: () => configureSongBloc(
+        const SongLoaded(songs: [], hasMore: false, sort: SongSort.artist),
+      ),
+      build: buildBloc,
+      act: (bloc) => bloc.add(PlaybackPlayFromLibrary(list5[0])),
+      wait: const Duration(milliseconds: 450),
+      verify: (_) => verify(
+        () => songRepo.getSongPaths(sort: SongSort.artist),
+      ).called(greaterThan(0)),
+    );
+
+    blocTest<PlaybackBloc, PlaybackState>(
+      'playing from a playlist queues the playlist',
+      build: buildBloc,
+      seed: () => PlaybackState(order: p5),
+      act: (bloc) =>
+          bloc.add(PlaybackPlayFromList(list5[3], [p5[0], p5[3], p5[1]])),
+      wait: const Duration(milliseconds: 450),
+      expect: () => [
+        PlaybackState(order: [p5[0], p5[3], p5[1]], followsLibrary: false),
+        PlaybackState(
+          status: PlaybackStatus.loading,
+          song: list5[3],
+          order: [p5[0], p5[3], p5[1]],
+          currentIndex: 1,
+          followsLibrary: false,
+        ),
+        PlaybackState(
+          status: PlaybackStatus.playing,
+          song: list5[3],
+          order: [p5[0], p5[3], p5[1]],
+          currentIndex: 1,
+          followsLibrary: false,
+        ),
+      ],
+    );
+
+    blocTest<PlaybackBloc, PlaybackState>(
+      'a library change updates a library queue and the current index',
+      setUp: () => libraryIs([p5[1], p5[2], p5[4]]),
       build: buildBloc,
       seed: () => PlaybackState(
         status: PlaybackStatus.playing,
         song: list5[2],
-        playbackList: list5,
+        order: p5,
         currentIndex: 2,
       ),
-      act: (bloc) =>
-          bloc.add(PlaybackListUpdated([list5[1], list5[2], list5[4]])),
+      act: (bloc) => bloc.add(const PlaybackLibraryChanged()),
       expect: () => [
         PlaybackState(
           status: PlaybackStatus.playing,
           song: list5[2],
-          playbackList: [list5[1], list5[2], list5[4]],
+          order: [p5[1], p5[2], p5[4]],
           currentIndex: 1,
         ),
       ],
     );
 
     blocTest<PlaybackBloc, PlaybackState>(
-      'keeps playing a song missing from the loaded library list',
+      'keeps playing a song that left the library order',
+      setUp: () => libraryIs([p5[0], p5[1], p5[3]]),
       build: buildBloc,
       seed: () => PlaybackState(
         status: PlaybackStatus.playing,
         song: list5[2],
-        playbackList: list5,
+        order: p5,
         currentIndex: 2,
       ),
-      act: (bloc) =>
-          bloc.add(PlaybackLibraryUpdated([list5[0], list5[1], list5[3]])),
+      act: (bloc) => bloc.add(const PlaybackLibraryChanged()),
       expect: () => [
         PlaybackState(
           status: PlaybackStatus.playing,
           song: list5[2],
-          playbackList: [list5[0], list5[1], list5[3]],
+          order: [p5[0], p5[1], p5[3]],
           currentIndex: -1,
         ),
       ],
@@ -727,111 +880,20 @@ void main() {
     );
 
     blocTest<PlaybackBloc, PlaybackState>(
-      'stops playback when the current song leaves the library',
+      'a burst of library changes reads the library once',
       build: buildBloc,
-      seed: () => PlaybackState(
-        status: PlaybackStatus.playing,
-        song: list5[2],
-        playbackList: list5,
-        currentIndex: 2,
-      ),
-      act: (_) => removedController.add([list5[2].path]),
-      expect: () => const [PlaybackState(status: PlaybackStatus.stopped)],
-      verify: (_) => verify(() => repo.stop()).called(1),
-    );
-
-    blocTest<PlaybackBloc, PlaybackState>(
-      'the end of the library queue loads the next page',
-      build: buildBloc,
-      seed: () => PlaybackState(song: list5[0], playbackList: list5),
-      act: (bloc) => bloc.add(const PlaybackQueueEndReached()),
-      verify: (_) => verify(() => songBloc.add(const SongLoadMore())).called(1),
-    );
-
-    blocTest<PlaybackBloc, PlaybackState>(
-      'counts the library songs not loaded yet',
-      build: buildBloc,
-      act: (bloc) =>
-          bloc.add(PlaybackLibraryUpdated(list5, unloadedCount: 26)),
-      verify: (bloc) => expect(bloc.state.unloadedCount, 26),
-    );
-
-    blocTest<PlaybackBloc, PlaybackState>(
-      'a playlist has no songs left to load',
-      build: buildBloc,
-      seed: () => const PlaybackState(unloadedCount: 26),
-      act: (bloc) => bloc.add(
-        PlaybackListUpdated(list5, followsLibrary: false, unloadedCount: 9),
-      ),
-      verify: (bloc) => expect(bloc.state.unloadedCount, 0),
-    );
-
-    blocTest<PlaybackBloc, PlaybackState>(
-      'playing from All tracks keeps the library songs not loaded yet',
-      build: buildBloc,
-      act: (bloc) => bloc.add(PlaybackListUpdated(list5, unloadedCount: 26)),
-      verify: (bloc) => expect(bloc.state.unloadedCount, 26),
-    );
-
-    test('starts with the library songs not loaded yet', () {
-      configureSongBloc(
-        SongLoaded(songs: list5, hasMore: true, totalCount: 31),
-      );
-      final bloc = buildBloc();
-      addTearDown(bloc.close);
-
-      expect(bloc.state.playbackList, list5);
-      expect(bloc.state.unloadedCount, 26);
-    });
-
-    blocTest<PlaybackBloc, PlaybackState>(
-      'the end of a playlist queue loads nothing',
-      build: buildBloc,
-      seed: () => PlaybackState(
-        song: list5[0],
-        playbackList: list5,
-        followsLibrary: false,
-      ),
-      act: (bloc) => bloc.add(const PlaybackQueueEndReached()),
-      verify: (_) => verifyNever(() => songBloc.add(const SongLoadMore())),
-    );
-
-    blocTest<PlaybackBloc, PlaybackState>(
-      'other songs leaving the library do not stop playback',
-      build: buildBloc,
-      seed: () => PlaybackState(
-        status: PlaybackStatus.playing,
-        song: list5[2],
-        playbackList: list5,
-        currentIndex: 2,
-      ),
-      act: (bloc) => bloc.add(PlaybackSongsRemoved([list5[0].path])),
-      expect: () => const <PlaybackState>[],
-      verify: (_) => verifyNever(() => repo.stop()),
-    );
-
-    blocTest<PlaybackBloc, PlaybackState>(
-      'a new queue picked by the user keeps the current song playing',
-      build: buildBloc,
-      seed: () => PlaybackState(
-        status: PlaybackStatus.playing,
-        song: list5[2],
-        playbackList: list5,
-        currentIndex: 2,
-      ),
-      act: (bloc) => bloc.add(
-        PlaybackListUpdated([list5[0], list5[3]], followsLibrary: false),
-      ),
-      expect: () => [
-        PlaybackState(
-          status: PlaybackStatus.playing,
-          song: list5[2],
-          playbackList: [list5[0], list5[3]],
-          currentIndex: -1,
-          followsLibrary: false,
-        ),
-      ],
-      verify: (_) => verifyNever(() => repo.stop()),
+      seed: () => PlaybackState(order: [p5[0]]),
+      act: (bloc) {
+        libraryController
+          ..add(null)
+          ..add(null)
+          ..add(null);
+      },
+      wait: const Duration(milliseconds: 450),
+      expect: () => [PlaybackState(order: p5)],
+      verify: (_) => verify(
+        () => songRepo.getSongPaths(sort: any(named: 'sort')),
+      ).called(1),
     );
 
     blocTest<PlaybackBloc, PlaybackState>(
@@ -840,13 +902,123 @@ void main() {
       seed: () => PlaybackState(
         status: PlaybackStatus.playing,
         song: list5[0],
-        playbackList: [list5[0], list5[3]],
+        order: [p5[0], p5[3]],
         followsLibrary: false,
       ),
-      act: (bloc) =>
-          songStateController.add(SongLoaded(songs: list10, hasMore: false)),
+      act: (bloc) => libraryController.add(null),
+      wait: const Duration(milliseconds: 450),
+      expect: () => const <PlaybackState>[],
+      verify: (_) =>
+          verifyNever(() => songRepo.getSongPaths(sort: any(named: 'sort'))),
+    );
+
+    blocTest<PlaybackBloc, PlaybackState>(
+      'a new All tracks sort reorders a library queue',
+      setUp: () {
+        when(
+          () => songRepo.getSongPaths(sort: SongSort.artist),
+        ).thenAnswer((_) async => p5.reversed.toList());
+      },
+      build: buildBloc,
+      act: (bloc) async {
+        songStateController.add(const SongLoaded(songs: [], hasMore: false));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        songStateController.add(
+          const SongLoaded(songs: [], hasMore: false, sort: SongSort.artist),
+        );
+      },
+      wait: const Duration(milliseconds: 50),
+      verify: (bloc) => expect(bloc.state.order, p5.reversed.toList()),
+    );
+
+    blocTest<PlaybackBloc, PlaybackState>(
+      'more pages of All tracks do not read the library again',
+      build: buildBloc,
+      act: (bloc) async {
+        songStateController.add(SongLoaded(songs: list5, hasMore: true));
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        songStateController.add(SongLoaded(songs: list10, hasMore: false));
+      },
+      wait: const Duration(milliseconds: 50),
+      verify: (_) => verify(
+        () => songRepo.getSongPaths(sort: any(named: 'sort')),
+      ).called(1),
+    );
+
+    blocTest<PlaybackBloc, PlaybackState>(
+      'ignores SongBloc states other than loaded',
+      build: buildBloc,
+      act: (bloc) => songStateController.add(const SongLoading()),
       wait: const Duration(milliseconds: 50),
       expect: () => const <PlaybackState>[],
+    );
+
+    blocTest<PlaybackBloc, PlaybackState>(
+      'stops playback when the current song leaves the library',
+      build: buildBloc,
+      seed: () => PlaybackState(
+        status: PlaybackStatus.playing,
+        song: list5[2],
+        order: p5,
+        currentIndex: 2,
+      ),
+      act: (_) => removedController.add([list5[2].path]),
+      expect: () => [PlaybackState(status: PlaybackStatus.stopped, order: p5)],
+      verify: (_) => verify(() => repo.stop()).called(1),
+    );
+
+    blocTest<PlaybackBloc, PlaybackState>(
+      'other songs leaving the library do not stop playback',
+      build: buildBloc,
+      seed: () => PlaybackState(
+        status: PlaybackStatus.playing,
+        song: list5[2],
+        order: p5,
+        currentIndex: 2,
+      ),
+      act: (bloc) => bloc.add(PlaybackSongsRemoved([list5[0].path])),
+      expect: () => const <PlaybackState>[],
+      verify: (_) => verifyNever(() => repo.stop()),
+    );
+
+    final renamed = SongModel(
+      id: '2',
+      path: list5[2].path,
+      title: 'Renamed',
+      artist: 'artist-2',
+    );
+
+    blocTest<PlaybackBloc, PlaybackState>(
+      'shows new tags of the current song',
+      build: buildBloc,
+      seed: () => PlaybackState(
+        status: PlaybackStatus.playing,
+        song: list5[2],
+        order: p5,
+        currentIndex: 2,
+      ),
+      act: (_) => changedController.add(
+        SongChange(type: SongChangeType.upsert, song: renamed),
+      ),
+      wait: const Duration(milliseconds: 50),
+      expect: () => [
+        PlaybackState(
+          status: PlaybackStatus.playing,
+          song: renamed,
+          order: p5,
+          currentIndex: 2,
+        ),
+      ],
+    );
+
+    blocTest<PlaybackBloc, PlaybackState>(
+      'updated songs are shown with their new tags',
+      build: buildBloc,
+      act: (bloc) => changedController.add(
+        SongChange(type: SongChangeType.upsert, song: renamed),
+      ),
+      wait: const Duration(milliseconds: 50),
+      verify: (bloc) => expect(bloc.songs.peek(renamed.path), same(renamed)),
     );
   });
 
@@ -867,25 +1039,6 @@ void main() {
     );
   });
 
-  group('SongBloc stream subscription', () {
-    blocTest<PlaybackBloc, PlaybackState>(
-      'syncs the playback list when SongBloc emits SongLoaded',
-      build: buildBloc,
-      act: (bloc) =>
-          songStateController.add(SongLoaded(songs: list5, hasMore: false)),
-      wait: const Duration(milliseconds: 50),
-      expect: () => [PlaybackState(playbackList: list5)],
-    );
-
-    blocTest<PlaybackBloc, PlaybackState>(
-      'ignores non-loaded SongBloc states',
-      build: buildBloc,
-      act: (bloc) => songStateController.add(const SongLoading()),
-      wait: const Duration(milliseconds: 50),
-      expect: () => const <PlaybackState>[],
-    );
-  });
-
   group('onSongComplete stream subscription', () {
     blocTest<PlaybackBloc, PlaybackState>(
       'plays the next song when one is available',
@@ -893,7 +1046,7 @@ void main() {
       seed: () => PlaybackState(
         status: PlaybackStatus.playing,
         song: list5[2],
-        playbackList: list5,
+        order: p5,
         currentIndex: 2,
       ),
       act: (bloc) => completeController.add(null),
@@ -902,13 +1055,13 @@ void main() {
         PlaybackState(
           status: PlaybackStatus.loading,
           song: list5[3],
-          playbackList: list5,
+          order: p5,
           currentIndex: 3,
         ),
         PlaybackState(
           status: PlaybackStatus.playing,
           song: list5[3],
-          playbackList: list5,
+          order: p5,
           currentIndex: 3,
         ),
       ],
@@ -920,7 +1073,7 @@ void main() {
       seed: () => PlaybackState(
         status: PlaybackStatus.playing,
         song: list5[4],
-        playbackList: list5,
+        order: p5,
         currentIndex: 4,
       ),
       act: (bloc) => completeController.add(null),
@@ -929,7 +1082,7 @@ void main() {
         PlaybackState(
           status: PlaybackStatus.paused,
           song: list5[4],
-          playbackList: list5,
+          order: p5,
           currentIndex: 4,
         ),
       ],
@@ -979,16 +1132,16 @@ void main() {
     test('repeat all wraps next to the first song at the end', () {
       final state = PlaybackState(
         song: list5[4],
-        playbackList: list5,
+        order: p5,
         currentIndex: 4,
         repeatMode: RepeatMode.all,
       );
       expect(state.hasNext, isTrue);
-      expect(state.nextSong, list5[0]);
+      expect(state.nextPath, list5[0].path);
 
       final noRepeat = state.copyWith(repeatMode: RepeatMode.off);
       expect(noRepeat.hasNext, isFalse);
-      expect(noRepeat.nextSong, isNull);
+      expect(noRepeat.nextPath, isNull);
     });
 
     blocTest<PlaybackBloc, PlaybackState>(
@@ -997,7 +1150,7 @@ void main() {
       seed: () => PlaybackState(
         status: PlaybackStatus.playing,
         song: list5[4],
-        playbackList: list5,
+        order: p5,
         currentIndex: 4,
         repeatMode: RepeatMode.all,
       ),
@@ -1012,7 +1165,7 @@ void main() {
       seed: () => PlaybackState(
         status: PlaybackStatus.playing,
         song: list5[2],
-        playbackList: list5,
+        order: p5,
         currentIndex: 2,
         repeatMode: RepeatMode.one,
       ),
@@ -1030,16 +1183,18 @@ void main() {
       seed: () => PlaybackState(
         status: PlaybackStatus.playing,
         song: list5[2],
-        playbackList: list5,
+        order: p5,
         currentIndex: 2,
         repeatMode: RepeatMode.all,
         isShuffled: true,
-        shuffledList: list5,
+        shuffledOrder: p5,
       ),
       act: (bloc) => bloc.add(const PlaybackStop()),
-      expect: () => const [
+      expect: () => [
         PlaybackState(
           status: PlaybackStatus.stopped,
+          order: p5,
+          shuffledOrder: p5,
           repeatMode: RepeatMode.all,
           isShuffled: true,
         ),
@@ -1057,21 +1212,18 @@ void main() {
       seed: () => PlaybackState(
         status: PlaybackStatus.playing,
         song: list10[3],
-        playbackList: list10,
+        order: p10,
         currentIndex: 3,
       ),
       act: (bloc) => bloc.add(const PlaybackToggleShuffle()),
       verify: (bloc) {
         final state = bloc.state;
         expect(state.isShuffled, isTrue);
-        expect(state.shuffledList.first, list10[3]);
-        expect(
-          state.shuffledList.map((s) => s.path).toSet(),
-          list10.map((s) => s.path).toSet(),
-        );
-        expect(state.shuffledList.length, list10.length);
-        expect(state.playOrder, state.shuffledList);
-        expect(state.upNext, state.shuffledList.sublist(1));
+        expect(state.shuffledOrder.first, list10[3].path);
+        expect(state.shuffledOrder.toSet(), p10.toSet());
+        expect(state.shuffledOrder.length, list10.length);
+        expect(state.playOrder, state.shuffledOrder);
+        expect(state.upNext, state.shuffledOrder.sublist(1));
       },
     );
 
@@ -1081,17 +1233,17 @@ void main() {
       seed: () => PlaybackState(
         status: PlaybackStatus.playing,
         song: list5[1],
-        playbackList: list5,
+        order: p5,
         currentIndex: 1,
         isShuffled: true,
-        shuffledList: [list5[1], list5[4], list5[0], list5[3], list5[2]],
+        shuffledOrder: [p5[1], p5[4], p5[0], p5[3], p5[2]],
       ),
       act: (bloc) => bloc.add(const PlaybackToggleShuffle()),
       expect: () => [
         PlaybackState(
           status: PlaybackStatus.playing,
           song: list5[1],
-          playbackList: list5,
+          order: p5,
           currentIndex: 1,
         ),
       ],
@@ -1103,10 +1255,10 @@ void main() {
       seed: () => PlaybackState(
         status: PlaybackStatus.playing,
         song: list5[4],
-        playbackList: list5,
+        order: p5,
         currentIndex: 4,
         isShuffled: true,
-        shuffledList: [list5[1], list5[4], list5[0], list5[3], list5[2]],
+        shuffledOrder: [p5[1], p5[4], p5[0], p5[3], p5[2]],
       ),
       act: (bloc) => bloc.add(const PlaybackPlayNext()),
       wait: const Duration(milliseconds: 450),
@@ -1115,36 +1267,28 @@ void main() {
         expect(bloc.state.song, list5[0]);
         // Library index is still tracked for when shuffle is turned off.
         expect(bloc.state.currentIndex, 0);
-        expect(bloc.state.previousSong, list5[4]);
-        expect(bloc.state.nextSong, list5[3]);
+        expect(bloc.state.previousPath, list5[4].path);
+        expect(bloc.state.nextPath, list5[3].path);
       },
     );
 
     blocTest<PlaybackBloc, PlaybackState>(
-      'list updates keep the shuffled order and append new songs',
+      'library changes keep the shuffled order and append new songs',
+      setUp: () => libraryIs(p10),
       build: buildSeeded,
       seed: () => PlaybackState(
         status: PlaybackStatus.playing,
         song: list5[1],
-        playbackList: list5,
+        order: p5,
         currentIndex: 1,
         isShuffled: true,
-        shuffledList: [list5[1], list5[4], list5[0], list5[3], list5[2]],
+        shuffledOrder: [p5[1], p5[4], p5[0], p5[3], p5[2]],
       ),
-      act: (bloc) => bloc.add(PlaybackListUpdated(list10)),
+      act: (bloc) => bloc.add(const PlaybackLibraryChanged()),
       verify: (bloc) {
-        final order = bloc.state.shuffledList;
-        expect(order.sublist(0, 5), [
-          list10[1],
-          list10[4],
-          list10[0],
-          list10[3],
-          list10[2],
-        ]);
-        expect(
-          order.sublist(5).map((s) => s.path).toSet(),
-          list10.sublist(5).map((s) => s.path).toSet(),
-        );
+        final order = bloc.state.shuffledOrder;
+        expect(order.sublist(0, 5), [p10[1], p10[4], p10[0], p10[3], p10[2]]);
+        expect(order.sublist(5).toSet(), p10.sublist(5).toSet());
       },
     );
   });
@@ -1154,18 +1298,12 @@ void main() {
     PlaybackState playing({bool shuffled = false}) => PlaybackState(
       status: PlaybackStatus.playing,
       song: list5[1],
-      playbackList: list5,
+      order: p5,
       currentIndex: 1,
       isShuffled: shuffled,
-      shuffledList: shuffled
-          ? [list5[4], list5[1], list5[0], list5[3], list5[2]]
-          : const [],
-      playNextQueue: [list5[3], outsider],
+      shuffledOrder: shuffled ? [p5[4], p5[1], p5[0], p5[3], p5[2]] : const [],
+      playNext: [p5[3], outsider.path],
     );
-
-    List<String> paths(Iterable<SongModel> songs) => [
-      for (final s in songs) s.path,
-    ];
 
     blocTest<PlaybackBloc, PlaybackState>(
       'Add to queue puts the song after the queued songs, once',
@@ -1176,13 +1314,8 @@ void main() {
         ..add(PlaybackQueueAdd(list5[3])),
       verify: (bloc) {
         // 3 was already queued: the queue stays as it is.
-        expect(bloc.state.playNextQueue, [list5[3], outsider, list5[0]]);
-        expect(bloc.state.upNext.take(4), [
-          list5[3],
-          outsider,
-          list5[0],
-          list5[2],
-        ]);
+        expect(bloc.state.playNext, [p5[3], outsider.path, p5[0]]);
+        expect(bloc.state.upNext.take(4), [p5[3], outsider.path, p5[0], p5[2]]);
       },
     );
 
@@ -1200,7 +1333,7 @@ void main() {
       seed: playing,
       act: (bloc) => bloc.add(const PlaybackQueueMoved(1, 0)),
       verify: (bloc) {
-        expect(bloc.state.playNextQueue, [outsider, list5[3]]);
+        expect(bloc.state.playNext, [outsider.path, p5[3]]);
         expect(bloc.state.followsLibrary, isTrue);
       },
     );
@@ -1214,11 +1347,11 @@ void main() {
       verify: (bloc) {
         final state = bloc.state;
         // 3 was queued and also in the order: it plays once.
-        expect(paths(state.upNext), paths([list5[4], list5[3], outsider, list5[2]]));
-        expect(state.playNextQueue, isEmpty);
+        expect(state.upNext, [p5[4], p5[3], outsider.path, p5[2]]);
+        expect(state.playNext, isEmpty);
         expect(state.song, same(list5[1]));
         expect(state.currentIndex, 1);
-        expect(state.nextSong, same(list5[4]));
+        expect(state.nextPath, p5[4]);
         expect(state.followsLibrary, isFalse);
       },
     );
@@ -1229,8 +1362,8 @@ void main() {
       seed: playing,
       act: (bloc) => bloc.add(const PlaybackQueueRemoved(0)),
       verify: (bloc) {
-        expect(bloc.state.playNextQueue, [outsider]);
-        expect(bloc.state.playbackList, list5);
+        expect(bloc.state.playNext, [outsider.path]);
+        expect(bloc.state.order, p5);
       },
     );
 
@@ -1242,30 +1375,30 @@ void main() {
       act: (bloc) => bloc.add(const PlaybackQueueRemoved(2)),
       verify: (bloc) {
         final state = bloc.state;
-        expect(paths(state.upNext), paths([list5[3], outsider, list5[4]]));
+        expect(state.upNext, [p5[3], outsider.path, p5[4]]);
         // Already played songs stay.
-        expect(state.queue.songs.first, same(list5[0]));
+        expect(state.queue.paths.first, p5[0]);
         expect(state.followsLibrary, isFalse);
       },
     );
 
     blocTest<PlaybackBloc, PlaybackState>(
-      'when shuffled, edits the shuffled order and keeps the plain list',
+      'when shuffled, edits the shuffled order and keeps the plain order',
       build: buildBloc,
       seed: () => playing(shuffled: true),
       // upNext: 3, outsider, 0, 3, 2 -> remove 0.
       act: (bloc) => bloc.add(const PlaybackQueueRemoved(2)),
       verify: (bloc) {
         final state = bloc.state;
-        expect(
-          paths(state.shuffledList),
-          paths([list5[4], list5[1], list5[3], outsider, list5[2]]),
-        );
-        expect(
-          paths(state.playbackList),
-          paths([list5[1], list5[2], list5[3], list5[4], outsider]),
-        );
-        expect(paths(state.upNext), paths([list5[3], outsider, list5[2]]));
+        expect(state.shuffledOrder, [
+          p5[4],
+          p5[1],
+          p5[3],
+          outsider.path,
+          p5[2],
+        ]);
+        expect(state.order, [p5[1], p5[2], p5[3], p5[4], outsider.path]);
+        expect(state.upNext, [p5[3], outsider.path, p5[2]]);
       },
     );
 
@@ -1274,11 +1407,11 @@ void main() {
       PlaybackState plain({bool shuffled = false}) => PlaybackState(
         status: PlaybackStatus.playing,
         song: list5[1],
-        playbackList: list5,
+        order: p5,
         currentIndex: 1,
         isShuffled: shuffled,
-        shuffledList: shuffled
-            ? [list5[4], list5[1], list5[0], list5[3], list5[2]]
+        shuffledOrder: shuffled
+            ? [p5[4], p5[1], p5[0], p5[3], p5[2]]
             : const [],
       );
 
@@ -1291,10 +1424,10 @@ void main() {
           ..add(PlaybackQueueNext(list5[4])),
         verify: (bloc) {
           final state = bloc.state;
-          expect(paths(state.upNext), paths([list5[4], list5[3], list5[2]]));
-          expect(paths(state.playbackList), paths([list5[0], list5[1], list5[2]]));
+          expect(state.upNext, [p5[4], p5[3], p5[2]]);
+          expect(state.order, [p5[0], p5[1], p5[2]]);
           expect(state.currentIndex, 1);
-          expect(state.movedToQueue, {list5[3].path, list5[4].path});
+          expect(state.movedToQueue, {p5[3], p5[4]});
         },
       );
 
@@ -1304,34 +1437,35 @@ void main() {
         seed: plain,
         act: (bloc) => bloc.add(PlaybackQueueAdd(list5[0])),
         verify: (bloc) {
-          expect(bloc.state.playbackList, list5);
-          expect(bloc.state.playNextQueue, [list5[0]]);
+          expect(bloc.state.order, p5);
+          expect(bloc.state.playNext, [p5[0]]);
         },
       );
 
       blocTest<PlaybackBloc, PlaybackState>(
-        'stays out of the order when the library updates',
+        'stays out of the order when the library changes',
         build: buildBloc,
         seed: plain,
         act: (bloc) => bloc
           ..add(PlaybackQueueAdd(list5[3]))
-          ..add(PlaybackLibraryUpdated(list5)),
+          ..add(const PlaybackLibraryChanged()),
         verify: (bloc) {
-          expect(paths(bloc.state.upNext), paths([list5[3], list5[2], list5[4]]));
+          expect(bloc.state.upNext, [p5[3], p5[2], p5[4]]);
           expect(bloc.state.currentIndex, 1);
         },
       );
 
       blocTest<PlaybackBloc, PlaybackState>(
-        'counts again once a new list is chosen',
+        'counts again once a new queue is played',
         build: buildBloc,
         seed: plain,
         act: (bloc) => bloc
           ..add(PlaybackQueueAdd(list5[3]))
-          ..add(PlaybackListUpdated(list5)),
+          ..add(PlaybackPlayFromLibrary(list5[1])),
+        wait: const Duration(milliseconds: 450),
         verify: (bloc) {
           expect(bloc.state.movedToQueue, isEmpty);
-          expect(bloc.state.playbackList, list5);
+          expect(bloc.state.order, p5);
         },
       );
 
@@ -1343,16 +1477,10 @@ void main() {
         act: (bloc) => bloc.add(PlaybackQueueAdd(list5[3])),
         verify: (bloc) {
           final state = bloc.state;
-          expect(
-            paths(state.shuffledList),
-            paths([list5[4], list5[1], list5[0], list5[2]]),
-          );
-          expect(
-            paths(state.playbackList),
-            paths([list5[0], list5[1], list5[2], list5[4]]),
-          );
+          expect(state.shuffledOrder, [p5[4], p5[1], p5[0], p5[2]]);
+          expect(state.order, [p5[0], p5[1], p5[2], p5[4]]);
           expect(state.currentIndex, 1);
-          expect(paths(state.upNext), paths([list5[3], list5[0], list5[2]]));
+          expect(state.upNext, [p5[3], p5[0], p5[2]]);
         },
       );
     });
@@ -1375,7 +1503,7 @@ void main() {
       seed: () => PlaybackState(
         status: PlaybackStatus.playing,
         song: list5[0],
-        playbackList: list5,
+        order: p5,
         currentIndex: 0,
       ),
       act: (bloc) => bloc
@@ -1383,9 +1511,9 @@ void main() {
         ..add(PlaybackQueueNext(outsider)),
       verify: (bloc) {
         // The most recent "play next" plays first.
-        expect(bloc.state.playNextQueue, [outsider, list5[3]]);
-        expect(bloc.state.nextSong, outsider);
-        expect(bloc.state.upNext.take(3), [outsider, list5[3], list5[1]]);
+        expect(bloc.state.playNext, [outsider.path, p5[3]]);
+        expect(bloc.state.nextPath, outsider.path);
+        expect(bloc.state.upNext.take(3), [outsider.path, p5[3], p5[1]]);
       },
     );
 
@@ -1395,9 +1523,9 @@ void main() {
       seed: () => PlaybackState(
         status: PlaybackStatus.playing,
         song: list5[0],
-        playbackList: list5,
+        order: p5,
         currentIndex: 0,
-        playNextQueue: [list5[3]],
+        playNext: [p5[3]],
       ),
       act: (bloc) async {
         bloc.add(const PlaybackPlayNext());
@@ -1409,7 +1537,7 @@ void main() {
         verify(() => repo.play(list5[3].path)).called(1);
         verify(() => repo.play(list5[1].path)).called(1);
         expect(bloc.state.song, list5[1]);
-        expect(bloc.state.playNextQueue, isEmpty);
+        expect(bloc.state.playNext, isEmpty);
         expect(bloc.state.anchorPath, isNull);
       },
     );
@@ -1417,12 +1545,12 @@ void main() {
     blocTest<PlaybackBloc, PlaybackState>(
       'starts the song right away when nothing is playing',
       build: buildBloc,
-      seed: () => PlaybackState(playbackList: list5),
+      seed: () => PlaybackState(order: p5),
       act: (bloc) => bloc.add(PlaybackQueueNext(list5[2])),
       wait: const Duration(milliseconds: 450),
       verify: (bloc) {
         verify(() => repo.play(list5[2].path)).called(1);
-        expect(bloc.state.playNextQueue, isEmpty);
+        expect(bloc.state.playNext, isEmpty);
       },
     );
   });
@@ -1446,7 +1574,7 @@ void main() {
       seed: () => PlaybackState(
         status: PlaybackStatus.playing,
         song: list5[0],
-        playbackList: list5,
+        order: p5,
         sleepTimer: SleepTimerOption.minutes5,
       ),
       act: (bloc) => bloc.add(const PlaybackSleepTimerElapsed()),
@@ -1463,7 +1591,7 @@ void main() {
       seed: () => PlaybackState(
         status: PlaybackStatus.playing,
         song: list5[0],
-        playbackList: list5,
+        order: p5,
         sleepTimer: SleepTimerOption.endOfTrack,
       ),
       act: (_) => completeController.add(null),
@@ -1474,5 +1602,209 @@ void main() {
         expect(bloc.state.sleepTimer, isNull);
       },
     );
+  });
+
+  group('session', () {
+    const at = Duration(seconds: 83);
+    PlaybackBloc buildWith(MemorySessionStore store) =>
+        PlaybackBloc(repo, songBloc, sessionStore: store, random: Random(1));
+
+    PlaybackSession saved({
+      String? song,
+      SessionQueue queue = const SessionQueue(),
+      bool shuffled = false,
+    }) => PlaybackSession(
+      player: SessionPlayer(
+        songPath: song ?? p5[2],
+        position: at,
+        repeatMode: RepeatMode.all,
+        isShuffled: shuffled,
+      ),
+      queue: queue,
+    );
+
+    test('restores a library queue, paused at the saved song', () async {
+      final bloc = buildWith(MemorySessionStore(loaded: saved()));
+      addTearDown(bloc.close);
+      await pumpEventQueue();
+
+      expect(
+        bloc.state,
+        PlaybackState(
+          status: PlaybackStatus.paused,
+          song: list5[2],
+          order: p5,
+          currentIndex: 2,
+          repeatMode: RepeatMode.all,
+        ),
+      );
+      verify(() => repo.prepare(p5[2])).called(1);
+      verify(() => repo.seek(at)).called(1);
+      verifyNever(() => repo.play(any()));
+    });
+
+    test('restores a playlist queue without the songs that are gone', () async {
+      final bloc = buildWith(
+        MemorySessionStore(
+          loaded: saved(
+            song: p5[3],
+            queue: SessionQueue(
+              followsLibrary: false,
+              order: [p5[0], '/gone.mp3', p5[3]],
+              playNext: ['/gone.mp3', p5[4]],
+            ),
+          ),
+        ),
+      );
+      addTearDown(bloc.close);
+      await pumpEventQueue();
+
+      final state = bloc.state;
+      expect(state.song, same(list5[3]));
+      expect(state.order, [p5[0], p5[3]]);
+      expect(state.currentIndex, 1);
+      expect(state.playNext, [p5[4]]);
+      expect(state.followsLibrary, isFalse);
+    });
+
+    test('restores shuffle with the current song first', () async {
+      final bloc = buildWith(MemorySessionStore(loaded: saved(shuffled: true)));
+      addTearDown(bloc.close);
+      await pumpEventQueue();
+
+      final state = bloc.state;
+      expect(state.isShuffled, isTrue);
+      expect(state.shuffledOrder.first, p5[2]);
+      expect(state.shuffledOrder.toSet(), p5.toSet());
+    });
+
+    test('a song that is gone is not restored, the modes are', () async {
+      final bloc = buildWith(
+        MemorySessionStore(loaded: saved(song: '/gone.mp3')),
+      );
+      addTearDown(bloc.close);
+      await pumpEventQueue();
+
+      expect(bloc.state.song, isNull);
+      expect(bloc.state.repeatMode, RepeatMode.all);
+      verifyNever(() => repo.prepare(any()));
+    });
+
+    test('a song picked meanwhile is kept', () async {
+      final store = MemorySessionStore(loading: Completer());
+      final bloc = buildWith(store);
+      addTearDown(bloc.close);
+
+      bloc.add(PlaybackPlay(list5[0]));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      store.loading!.complete(saved());
+      await Future<void>.delayed(const Duration(milliseconds: 450));
+
+      expect(bloc.state.song, same(list5[0]));
+      verifyNever(() => repo.prepare(any()));
+    });
+
+    test('a song played while the restored one loads is not moved', () async {
+      final loading = Completer<void>();
+      when(() => repo.prepare(any())).thenAnswer((_) => loading.future);
+      final bloc = buildWith(MemorySessionStore(loaded: saved()));
+      addTearDown(bloc.close);
+      await pumpEventQueue();
+
+      bloc.add(PlaybackPlay(list5[0]));
+      await pumpEventQueue();
+      loading.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 450));
+
+      verifyNever(() => repo.seek(any()));
+      expect(bloc.state.song, same(list5[0]));
+    });
+
+    test('play starts a restored song the player could not load', () async {
+      when(() => repo.prepare(any())).thenThrow(Exception('not ready'));
+      final bloc = buildWith(MemorySessionStore(loaded: saved()));
+      addTearDown(bloc.close);
+      await pumpEventQueue();
+
+      bloc.add(const PlaybackResume());
+      await pumpEventQueue();
+
+      verify(() => repo.play(p5[2])).called(1);
+      verify(() => repo.seek(at)).called(1);
+      expect(bloc.state.status, PlaybackStatus.playing);
+    });
+
+    test('saves the queue and the song as they change', () async {
+      final store = MemorySessionStore();
+      final bloc = buildWith(store);
+      addTearDown(bloc.close);
+      await pumpEventQueue();
+
+      bloc.add(PlaybackPlayFromList(list5[1], [p5[1], p5[3]]));
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+
+      expect(
+        store.queues.last,
+        SessionQueue(followsLibrary: false, order: [p5[1], p5[3]]),
+      );
+      expect(store.players.last.songPath, p5[1]);
+      expect(store.players.last.repeatMode, RepeatMode.off);
+    });
+
+    test('a library queue is saved without its order', () async {
+      final store = MemorySessionStore();
+      final bloc = buildWith(store);
+      addTearDown(bloc.close);
+      await pumpEventQueue();
+
+      bloc.add(PlaybackPlayFromLibrary(list5[1]));
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+
+      expect(store.queues.last, const SessionQueue());
+    });
+
+    test('pausing saves the position', () async {
+      final store = MemorySessionStore();
+      final bloc = buildWith(store);
+      addTearDown(bloc.close);
+      await pumpEventQueue();
+      bloc.add(PlaybackPlay(list5[1]));
+      await Future<void>.delayed(const Duration(milliseconds: 450));
+
+      when(
+        () => repo.getCurrentPosition(),
+      ).thenAnswer((_) async => const Duration(seconds: 42));
+      bloc.add(const PlaybackPause());
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+
+      expect(store.players.last.position, const Duration(seconds: 42));
+      expect(store.players.last.songPath, p5[1]);
+    });
+
+    test('nothing is saved before the last session is restored', () async {
+      final store = MemorySessionStore(loading: Completer());
+      final bloc = buildWith(store);
+      addTearDown(bloc.close);
+
+      bloc.add(PlaybackPlayFromList(list5[1], [p5[1]]));
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+
+      expect(store.queues, isEmpty);
+      expect(store.players, isEmpty);
+      store.loading!.complete(null);
+    });
+
+    test('closing saves the session', () async {
+      final store = MemorySessionStore();
+      final bloc = buildWith(store);
+      await pumpEventQueue();
+      bloc.add(PlaybackPlayFromList(list5[1], [p5[1]]));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+
+      await bloc.close();
+
+      expect(store.players.last.songPath, p5[1]);
+      expect(store.queues.last.order, [p5[1]]);
+    });
   });
 }

@@ -58,9 +58,9 @@ class _SearchViewState extends State<_SearchView> {
   /// search.
   void _open(SongModel song, List<SongModel> list) {
     _focusNode.unfocus();
-    context.read<PlaybackBloc>()
-      ..add(PlaybackListUpdated(list, followsLibrary: false))
-      ..add(PlaybackPlay(song));
+    context.read<PlaybackBloc>().add(
+      PlaybackPlayFromList(song, [for (final s in list) s.path]),
+    );
     context.read<SearchBloc>().add(SearchSongOpened(song));
   }
 

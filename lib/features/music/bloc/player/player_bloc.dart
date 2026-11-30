@@ -8,52 +8,85 @@ import 'package:mechanix_music/core/utils/enums.dart';
 import 'package:mechanix_music/features/music/bloc/player/player_event.dart';
 import 'package:mechanix_music/features/music/bloc/player/player_state.dart';
 import 'package:mechanix_music/features/music/bloc/song_bloc.dart';
-import 'package:mechanix_music/features/music/bloc/song_event.dart';
 import 'package:mechanix_music/features/music/bloc/song_state.dart';
-import 'package:mechanix_music/features/music/data/models/song_model.dart';
+import 'package:mechanix_music/features/music/data/models/playback_session.dart';
+import 'package:mechanix_music/features/music/data/models/song_change.dart';
 import 'package:mechanix_music/features/music/data/repository/playback_repository.dart';
+import 'package:mechanix_music/features/music/data/repository/song_repository.dart';
+import 'package:mechanix_music/features/music/data/services/session_store.dart';
+import 'package:mechanix_music/features/music/data/services/song_lookup.dart';
 
+/// Plays songs from a queue of paths. A library queue holds the paths of
+/// the whole library (read with [SongRepository.getSongPaths]); songs are
+/// loaded only when played or shown, through [songs].
+///
+/// With a [SessionStore], the session (song, position, queue, modes) is
+/// saved as it changes and restored, paused, when the bloc starts.
 class PlaybackBloc extends Bloc<PlaybackEvent, PlaybackState> {
   final PlaybackRepository _repo;
   Timer? _playDebounce; // Handle rapid song clicks efficiently
   final SongBloc _songBloc;
   late final StreamSubscription<SongState> _songSub;
   late final StreamSubscription<List<String>> _removedSub;
+  late final StreamSubscription<SongChange> _changedSub;
+  late final StreamSubscription<void> _libraryChangedSub;
   late final StreamSubscription<void> _completeSub;
   late final StreamSubscription<Duration> _durationSub;
 
   /// Source of randomness for shuffle (injectable for tests).
   final Random _random;
 
-  Timer? _sleepTimer;
+  /// Songs of the queue by path, for playing and for "Playing next".
+  final SongLookup songs;
 
-  PlaybackBloc(this._repo, this._songBloc, {Random? random})
-    : _random = random ?? Random(),
-      super(
-        switch (_songBloc.state) {
-          SongLoaded(:final songs, :final unloadedCount) => PlaybackState(
-            playbackList: songs,
-            unloadedCount: unloadedCount,
-          ),
-          _ => const PlaybackState(),
-        },
-      ) {
+  Timer? _sleepTimer;
+  Timer? _libraryRefresh;
+
+  /// The All tracks sort the library queue was last read in; null until it
+  /// is read.
+  SongSort? _librarySort;
+
+  final SessionStore? _sessionStore;
+
+  /// Whether the session is saved: only once the saved one was restored,
+  /// so starting up doesn't overwrite it.
+  bool _savesSession = false;
+  Timer? _queueSave;
+  Timer? _playerSave;
+  Timer? _positionSave;
+  SessionQueue? _savedQueue;
+
+  /// A restored song the player could not load yet: play starts it at
+  /// [_restoredPosition].
+  bool _needsSource = false;
+  Duration _restoredPosition = Duration.zero;
+
+  PlaybackBloc(
+    this._repo,
+    this._songBloc, {
+    Random? random,
+    SongLookup? songs,
+    SessionStore? sessionStore,
+  }) : _random = random ?? Random(),
+       songs = songs ?? SongLookup(_songBloc.songRepository.getSongsByPaths),
+       _sessionStore = sessionStore,
+       super(const PlaybackState()) {
     on<PlaybackPlay>(_onPlay);
+    on<PlaybackPlayPath>(_onPlayPath);
+    on<PlaybackPlayFromLibrary>(_onPlayFromLibrary);
+    on<PlaybackPlayFromList>(_onPlayFromList);
     on<PlaybackPause>(_onPause);
     on<PlaybackResume>(_onResume);
     on<PlaybackSeek>(_onSeek);
     // Sequential, so quick repeats add up.
-    on<PlaybackSeekBy>(
-      _onSeekBy,
-      transformer: (events, mapper) => events.asyncExpand(mapper),
-    );
+    on<PlaybackSeekBy>(_onSeekBy, transformer: _sequential());
     on<PlaybackStop>(_onStop);
     on<PlaybackPlayNext>(_onPlayNext);
     on<PlaybackPlayPrevious>(_onPlayPrevious);
-    on<PlaybackListUpdated>(_onPlaybackListUpdated);
-    on<PlaybackLibraryUpdated>(_onLibraryUpdated);
+    // Sequential, so the last read wins.
+    on<PlaybackLibraryChanged>(_onLibraryChanged, transformer: _sequential());
+    on<PlaybackSongUpdated>(_onSongUpdated);
     on<PlaybackSongsRemoved>(_onSongsRemoved);
-    on<PlaybackQueueEndReached>(_onQueueEndReached);
     on<PlaybackDurationUpdated>(_onDurationUpdated);
     on<PlaybackToggleShuffle>(_onToggleShuffle);
     on<PlaybackCycleRepeatMode>(_onCycleRepeatMode);
@@ -63,11 +96,31 @@ class PlaybackBloc extends Bloc<PlaybackEvent, PlaybackState> {
     on<PlaybackQueueRemoved>(_onQueueRemoved);
     on<PlaybackSetSleepTimer>(_onSetSleepTimer);
     on<PlaybackSleepTimerElapsed>(_onSleepTimerElapsed);
+    on<PlaybackSessionRestore>(_onSessionRestore);
 
-    _listenToSongBloc();
+    _listenToLibrary();
     _listenToSongComplete();
     _listenToDurationChanged();
+    // The library may be loaded already.
+    if (_songBloc.state is SongLoaded) add(const PlaybackLibraryChanged());
+    if (_sessionStore != null) {
+      add(const PlaybackSessionRestore());
+      _positionSave = Timer.periodic(Constants.sessionSaveInterval, (_) {
+        if (state.status == PlaybackStatus.playing) _savePlayer();
+      });
+    }
   }
+
+  static EventTransformer<E> _sequential<E>() =>
+      (events, mapper) => events.asyncExpand(mapper);
+
+  SongRepository get _songRepository => _songBloc.songRepository;
+
+  /// The All tracks sort, which a library queue follows.
+  SongSort get _sort => switch (_songBloc.state) {
+    SongLoaded(:final sort) => sort,
+    _ => _librarySort ?? SongSort.title,
+  };
 
   void _listenToDurationChanged() {
     _durationSub = _repo.onDurationChanged.listen((duration) async {
@@ -86,27 +139,35 @@ class PlaybackBloc extends Bloc<PlaybackEvent, PlaybackState> {
     emit(state.copyWith(songDuration: event.duration));
   }
 
-  void _listenToSongBloc() {
+  void _listenToLibrary() {
+    // The first library load and sort changes: read the library again.
     _songSub = _songBloc.stream.listen((songState) {
-      // Not the state itself: it would print every song of the library.
-      AppLogger.i(
-        '[PlaybackBloc] Song state updated: ${switch (songState) {
-          SongLoaded(:final songs) => 'loaded (${songs.length} songs)',
-          _ => songState.runtimeType,
-        }}',
-      );
-      if (songState is SongLoaded) {
-        add(
-          PlaybackLibraryUpdated(
-            songState.songs,
-            unloadedCount: songState.unloadedCount,
-          ),
-        );
+      if (songState is SongLoaded &&
+          (_librarySort == null || songState.sort != _librarySort)) {
+        add(const PlaybackLibraryChanged());
       }
     });
-    _removedSub = _songBloc.songRepository.onSongsRemoved.listen(
-      (paths) => add(PlaybackSongsRemoved(paths)),
-    );
+    _libraryChangedSub = _songRepository.onLibraryChanged.listen((_) {
+      _libraryRefresh?.cancel();
+      _libraryRefresh = Timer(Constants.queueRefreshDelay, () {
+        if (!isClosed) add(const PlaybackLibraryChanged());
+      });
+    });
+    _changedSub = _songRepository.onSongChanged.listen((change) {
+      switch (change.type) {
+        case SongChangeType.upsert:
+          songs.put(change.song);
+          if (change.song.path == state.song?.path) {
+            add(PlaybackSongUpdated(change.song));
+          }
+        case SongChangeType.delete:
+          songs.remove([change.song.path]);
+      }
+    });
+    _removedSub = _songRepository.onSongsRemoved.listen((paths) {
+      songs.remove(paths);
+      add(PlaybackSongsRemoved(paths));
+    });
   }
 
   void _listenToSongComplete() {
@@ -128,58 +189,281 @@ class PlaybackBloc extends Bloc<PlaybackEvent, PlaybackState> {
     });
   }
 
-  void _onLibraryUpdated(
-    PlaybackLibraryUpdated event,
+  /// The library's paths in the All tracks sort, or null when they can't be
+  /// read.
+  Future<List<String>?> _libraryPaths() async {
+    final sort = _sort;
+    try {
+      final paths = await _songRepository.getSongPaths(sort: sort);
+      _librarySort = sort;
+      return paths;
+    } catch (e) {
+      AppLogger.e('[PlaybackBloc] Reading the library order failed: $e');
+      return null;
+    }
+  }
+
+  Future<void> _onLibraryChanged(
+    PlaybackLibraryChanged event,
     Emitter<PlaybackState> emit,
-  ) {
+  ) async {
     // A playlist or folder queue is not replaced by library changes.
     if (!state.followsLibrary) return;
+    final paths = await _libraryPaths();
+    // A playlist may have been picked meanwhile.
+    if (paths == null || !state.followsLibrary) return;
     // Songs moved into the queue stay out (the current song stays findable).
     final moved = {...state.movedToQueue}..remove(state.song?.path);
-    _applyList(
+    _applyOrder(
       moved.isEmpty
-          ? event.songs
+          ? paths
           : [
-              for (final s in event.songs)
-                if (!moved.contains(s.path)) s,
+              for (final path in paths)
+                if (!moved.contains(path)) path,
             ],
       followsLibrary: true,
-      unloadedCount: event.unloadedCount,
       emit: emit,
     );
   }
 
-  /// Loads the next library page into the queue.
-  void _onQueueEndReached(
-    PlaybackQueueEndReached event,
+  Future<void> _onSessionRestore(
+    PlaybackSessionRestore event,
     Emitter<PlaybackState> emit,
-  ) {
-    if (state.followsLibrary) _songBloc.add(const SongLoadMore());
+  ) async {
+    try {
+      await _restore(emit);
+    } catch (e) {
+      AppLogger.e('[PlaybackBloc] Restoring the session failed: $e');
+    } finally {
+      _savesSession = true;
+    }
   }
 
-  /// Removes [song] and missing [candidates], then plays the next one left,
-  /// unless another song was picked meanwhile.
-  Future<void> _skipMissing(
-    SongModel song,
-    List<SongModel> candidates,
+  /// Restores the saved session, paused: the song at its position, its
+  /// queue (songs no longer in the library are left out) and the modes.
+  Future<void> _restore(Emitter<PlaybackState> emit) async {
+    final session = await _sessionStore?.load();
+    // A song picked meanwhile wins.
+    if (session == null || state.song != null) return;
+    final player = session.player;
+    final queue = session.queue;
+    final modes = state.copyWith(
+      repeatMode: player.repeatMode,
+      isShuffled: player.isShuffled,
+    );
+    final path = player.songPath;
+    if (path == null || queue == null) {
+      emit(modes);
+      return;
+    }
+
+    final library = await _libraryPaths();
+    final song = await songs.get(path);
+    if (state.song != null) return;
+    if (library == null || song == null) {
+      AppLogger.i('[PlaybackBloc] The last song is gone: not restored');
+      emit(modes);
+      return;
+    }
+
+    final known = library.toSet();
+    List<String> kept(Iterable<String> paths) => [
+      for (final p in paths)
+        if (known.contains(p)) p,
+    ];
+    final moved = kept(queue.movedToQueue).toSet()..remove(path);
+    final order = queue.followsLibrary
+        ? [
+            for (final p in library)
+              if (!moved.contains(p)) p,
+          ]
+        : kept(queue.order);
+    final anchor = known.contains(queue.anchorPath) ? queue.anchorPath : null;
+    final current = anchor ?? path;
+    var shuffled = const <String>[];
+    if (player.isShuffled) {
+      shuffled = queue.followsLibrary || queue.shuffledOrder.isEmpty
+          ? _shuffle(order, first: current)
+          : kept(queue.shuffledOrder);
+    }
+
+    emit(
+      PlaybackState(
+        status: PlaybackStatus.paused,
+        song: song,
+        order: order,
+        currentIndex: order.indexOf(current),
+        repeatMode: player.repeatMode,
+        isShuffled: player.isShuffled,
+        shuffledOrder: shuffled,
+        playNext: kept(queue.playNext),
+        anchorPath: anchor,
+        sleepTimer: state.sleepTimer,
+        followsLibrary: queue.followsLibrary,
+        movedToQueue: moved,
+      ),
+    );
+    AppLogger.i('[PlaybackBloc] Restored $path at ${player.position}');
+
+    // Ready to play at the saved position; if the player can't load it
+    // now, play loads it.
+    _needsSource = true;
+    _restoredPosition = player.position;
+    try {
+      await _repo.prepare(path);
+      // Another song may have been played meanwhile: leave it alone.
+      if (!_needsSource || state.song?.path != path) return;
+      final position = _restoredPosition; // a seek meanwhile moved it
+      if (position > Duration.zero) await _repo.seek(position);
+      _needsSource = false;
+    } catch (e) {
+      AppLogger.e('[PlaybackBloc] Loading the restored song failed: $e');
+    }
+  }
+
+  @override
+  void onChange(Change<PlaybackState> change) {
+    super.onChange(change);
+    if (_sessionStore == null || !_savesSession) return;
+    final before = change.currentState;
+    final after = change.nextState;
+    if (!identical(before.order, after.order) ||
+        !identical(before.shuffledOrder, after.shuffledOrder) ||
+        !identical(before.playNext, after.playNext) ||
+        before.anchorPath != after.anchorPath ||
+        before.followsLibrary != after.followsLibrary ||
+        !identical(before.movedToQueue, after.movedToQueue)) {
+      _queueSave?.cancel();
+      _queueSave = Timer(Constants.sessionSaveDelay, _saveQueue);
+    }
+    if (before.song?.path != after.song?.path ||
+        before.status != after.status ||
+        before.repeatMode != after.repeatMode ||
+        before.isShuffled != after.isShuffled) {
+      _playerSave?.cancel();
+      _playerSave = Timer(Constants.sessionSaveDelay, _savePlayer);
+    }
+  }
+
+  /// Saves the session now (e.g. when the app closes).
+  Future<void> saveSession() async {
+    if (_sessionStore == null || !_savesSession) return;
+    _queueSave?.cancel();
+    _playerSave?.cancel();
+    await Future.wait([_saveQueue(), _savePlayer()]);
+  }
+
+  Future<void> _saveQueue() async {
+    final store = _sessionStore;
+    if (store == null) return;
+    final s = state;
+    // A library queue is read from the library again on restore.
+    final queue = SessionQueue(
+      followsLibrary: s.followsLibrary,
+      order: s.followsLibrary ? const [] : s.order,
+      shuffledOrder: s.followsLibrary || !s.isShuffled
+          ? const []
+          : s.shuffledOrder,
+      playNext: s.playNext,
+      anchorPath: s.anchorPath,
+      movedToQueue: s.movedToQueue,
+    );
+    if (queue == _savedQueue) return;
+    _savedQueue = queue;
+    await store.saveQueue(queue);
+  }
+
+  Future<void> _savePlayer() async {
+    final store = _sessionStore;
+    if (store == null) return;
+    final song = state.song;
+    var position = Duration.zero;
+    if (song != null) {
+      if (_needsSource) {
+        position = _restoredPosition;
+      } else {
+        try {
+          position = await _repo.getCurrentPosition() ?? Duration.zero;
+        } catch (e) {
+          AppLogger.e('[PlaybackBloc] Reading the position failed: $e');
+        }
+      }
+    }
+    await store.savePlayer(
+      SessionPlayer(
+        songPath: song?.path,
+        position: position,
+        repeatMode: state.repeatMode,
+        isShuffled: state.isShuffled,
+      ),
+    );
+  }
+
+  void _onSongUpdated(PlaybackSongUpdated event, Emitter<PlaybackState> emit) {
+    if (state.song?.path == event.song.path) {
+      emit(state.copyWith(song: event.song));
+    }
+  }
+
+  Future<void> _onPlayFromLibrary(
+    PlaybackPlayFromLibrary event,
+    Emitter<PlaybackState> emit,
   ) async {
+    final paths = await _libraryPaths();
+    // A new list: songs moved into the queue from the old one count again.
+    _applyOrder(
+      paths ?? [event.song.path],
+      followsLibrary: true,
+      movedToQueue: const {},
+      emit: emit,
+    );
+    await _onPlay(PlaybackPlay(event.song), emit);
+  }
+
+  Future<void> _onPlayFromList(
+    PlaybackPlayFromList event,
+    Emitter<PlaybackState> emit,
+  ) async {
+    _applyOrder(
+      event.paths,
+      followsLibrary: false,
+      movedToQueue: const {},
+      emit: emit,
+    );
+    await _onPlay(PlaybackPlay(event.song), emit);
+  }
+
+  Future<void> _onPlayPath(
+    PlaybackPlayPath event,
+    Emitter<PlaybackState> emit,
+  ) async {
+    final song = await songs.get(event.path);
+    if (song == null) {
+      AppLogger.e('[PlaybackBloc] No song at ${event.path}');
+      return;
+    }
+    await _onPlay(PlaybackPlay(song, fromQueue: event.fromQueue), emit);
+  }
+
+  /// Removes the song at [path] and the missing songs among the first
+  /// [candidates], then plays the next one left, unless another song was
+  /// picked meanwhile.
+  Future<void> _skipMissing(String path, List<String> candidates) async {
+    final checked = candidates.take(Constants.missingCheckLimit).toList();
     Set<String> missing;
     try {
-      missing = await _songBloc.songRepository.removeMissingSongs([
-        song.path,
-        for (final s in candidates) s.path,
-      ]);
+      missing = await _songRepository.removeMissingSongs([path, ...checked]);
     } catch (e) {
       AppLogger.e('[PlaybackBloc] Removing missing songs failed: $e');
-      missing = {song.path};
+      missing = {path};
     }
     if (isClosed ||
-        state.song?.path != song.path ||
+        state.song?.path != path ||
         state.status != PlaybackStatus.failure) {
       return;
     }
-    final next = candidates.where((s) => !missing.contains(s.path));
-    add(next.isEmpty ? const PlaybackStop() : PlaybackPlay(next.first));
+    final next = checked.where((path) => !missing.contains(path));
+    add(next.isEmpty ? const PlaybackStop() : PlaybackPlayPath(next.first));
   }
 
   /// Stops playback when the current song is removed, unless it failed.
@@ -194,114 +478,83 @@ class PlaybackBloc extends Bloc<PlaybackEvent, PlaybackState> {
     emit(_stopped());
   }
 
-  /// Stopped, keeping the user's modes.
+  /// Stopped, keeping the queue (to play again from its start) and the
+  /// user's modes.
   PlaybackState _stopped() => PlaybackState(
     status: PlaybackStatus.stopped,
+    order: state.order,
+    shuffledOrder: state.shuffledOrder,
+    followsLibrary: state.followsLibrary,
     repeatMode: state.repeatMode,
     isShuffled: state.isShuffled,
     sleepTimer: state.sleepTimer,
   );
 
-  void _onPlaybackListUpdated(
-    PlaybackListUpdated event,
-    Emitter<PlaybackState> emit,
-  ) => _applyList(
-    event.playbackList,
-    followsLibrary: event.followsLibrary,
-    unloadedCount: event.followsLibrary ? event.unloadedCount : 0,
-    // A new list: songs moved into the queue from the old one count again.
-    movedToQueue: const {},
-    emit: emit,
-  );
-
-  /// Replaces the play queue with [updatedList]. [movedToQueue] replaces
+  /// Replaces the play order with [updated]. [movedToQueue] replaces
   /// [PlaybackState.movedToQueue] when given.
-  void _applyList(
-    List<SongModel> updatedList, {
+  void _applyOrder(
+    List<String> updated, {
     required bool followsLibrary,
-    int unloadedCount = 0,
     Set<String>? movedToQueue,
     required Emitter<PlaybackState> emit,
   }) {
-    final shuffledList = state.isShuffled
-        ? _mergeShuffledList(state.shuffledList, updatedList, state.song)
+    final current = state.song?.path;
+    final shuffledOrder = state.isShuffled
+        ? _mergeShuffled(state.shuffledOrder, updated, current)
         : null;
 
-    // No song playing yet — just sync the list
-    if (state.song == null) {
+    // No song playing yet — just sync the order.
+    if (current == null) {
       emit(
         state.copyWith(
-          playbackList: updatedList,
-          shuffledList: shuffledList,
+          order: updated,
+          shuffledOrder: shuffledOrder,
           followsLibrary: followsLibrary,
           movedToQueue: movedToQueue,
-          unloadedCount: unloadedCount,
         ),
       );
       return;
     }
 
-    // Find current song in the updated list. Matched by path: a metadata
-    // update replaces the SongModel instance of the same file.
-    final currentPath = state.song!.path;
-    final newIndex = updatedList.indexWhere((s) => s.path == currentPath);
-
-    // Not in the list (e.g. not loaded yet): keeps playing.
-    if (newIndex == -1) {
-      emit(
-        state.copyWith(
-          playbackList: updatedList,
-          currentIndex: -1,
-          anchorPath: null,
-          shuffledList: shuffledList,
-          followsLibrary: followsLibrary,
-          movedToQueue: movedToQueue,
-          unloadedCount: unloadedCount,
-        ),
-      );
-      return;
-    }
-
-    // Song still exists — update list and correct the index
+    // Not in the order (e.g. a folder song): keeps playing.
+    final index = updated.indexOf(current);
     emit(
       state.copyWith(
-        song: updatedList[newIndex],
-        playbackList: updatedList,
-        currentIndex: newIndex,
-        shuffledList: shuffledList,
+        order: updated,
+        currentIndex: index,
+        anchorPath: index == -1 ? null : state.anchorPath,
+        shuffledOrder: shuffledOrder,
         followsLibrary: followsLibrary,
         movedToQueue: movedToQueue,
-        unloadedCount: unloadedCount,
       ),
     );
   }
 
   Future<void> _onPlay(PlaybackPlay event, Emitter<PlaybackState> emit) async {
+    final path = event.song.path;
+    songs.put(event.song);
     // A queued "play next" song keeps the place in the play order, so the
     // order continues after the song that was playing before it.
     final fromQueue = event.fromQueue;
-    final index = fromQueue
-        ? state.currentIndex
-        : state.playbackList.indexWhere((s) => s.path == event.song.path);
+    final index = fromQueue ? state.currentIndex : state.order.indexOf(path);
     final anchorPath = fromQueue ? state.anchorPath ?? state.song?.path : null;
 
-    // A song played directly is no longer waiting in the "play next" queue.
-    final playNextQueue = fromQueue
+    // A song played directly is no longer waiting to "play next".
+    final playNext = fromQueue
         ? null
-        : state.playNextQueue.where((s) => s.path != event.song.path).toList();
+        : state.playNext.where((p) => p != path).toList();
 
     // When shuffled, keep the shuffled order if the song is part of it (e.g.
     // next/previous or a tap on an upcoming song); otherwise start a new
     // shuffled order beginning with this song.
-    List<SongModel>? shuffledList;
-    if (!fromQueue &&
-        state.isShuffled &&
-        !state.shuffledList.any((s) => s.path == event.song.path)) {
-      shuffledList = _shuffle(state.playbackList, first: event.song);
+    List<String>? shuffledOrder;
+    if (!fromQueue && state.isShuffled && !state.shuffledOrder.contains(path)) {
+      shuffledOrder = _shuffle(state.order, first: path);
     }
 
     // Cancel pending debounce
     _playDebounce?.cancel();
+    _needsSource = false;
 
     // Stop old song immediately — no more audio, no stale duration
     if (_repo.isPlaying) await _repo.stop();
@@ -313,9 +566,9 @@ class PlaybackBloc extends Bloc<PlaybackEvent, PlaybackState> {
         song: event.song,
         currentIndex: index,
         songDuration: Duration.zero, // reset stale duration
-        shuffledList: shuffledList,
+        shuffledOrder: shuffledOrder,
         anchorPath: anchorPath,
-        playNextQueue: playNextQueue,
+        playNext: playNext,
       ),
     );
 
@@ -324,7 +577,7 @@ class PlaybackBloc extends Bloc<PlaybackEvent, PlaybackState> {
 
     _playDebounce = Timer(const Duration(milliseconds: 400), () async {
       try {
-        await _repo.play(event.song.path);
+        await _repo.play(path);
         completer.complete();
       } on PlaybackFileNotFoundException catch (e) {
         AppLogger.e('Error during playback (file not found): $e');
@@ -335,11 +588,9 @@ class PlaybackBloc extends Bloc<PlaybackEvent, PlaybackState> {
           ),
         );
         final upNext = state.upNext;
-        final next = state.nextSong;
+        final next = state.nextPath;
         completer.completeError(e);
-        unawaited(
-          _skipMissing(event.song, upNext.isNotEmpty ? upNext : [?next]),
-        );
+        unawaited(_skipMissing(path, upNext.isNotEmpty ? upNext : [?next]));
       } catch (e) {
         AppLogger.e('Error during playback: $e');
         emit(
@@ -361,41 +612,24 @@ class PlaybackBloc extends Bloc<PlaybackEvent, PlaybackState> {
     }
   }
 
-  Future<void> _onPlayNext(
-    PlaybackPlayNext event,
-    Emitter<PlaybackState> emit,
-  ) async {
+  void _onPlayNext(PlaybackPlayNext event, Emitter<PlaybackState> emit) {
     // Songs the user queued with "play next" come first.
-    if (state.playNextQueue.isNotEmpty) {
-      final queued = state.playNextQueue.first;
-      emit(state.copyWith(playNextQueue: state.playNextQueue.sublist(1)));
-      add(PlaybackPlay(queued, fromQueue: true));
+    if (state.playNext.isNotEmpty) {
+      final queued = state.playNext.first;
+      emit(state.copyWith(playNext: state.playNext.sublist(1)));
+      add(PlaybackPlayPath(queued, fromQueue: true));
       return;
     }
-
-    final nextSong = state.nextInOrder;
-    if (nextSong == null) return;
-
-    final order = state.playOrder;
-    final nextIndex = order.indexWhere((s) => s.path == nextSong.path);
-
-    // Remaining songs after this next play
-    final remaining = order.length - 1 - nextIndex;
-    if (remaining <= Constants.loadMoreSongsThreshold) {
-      _songBloc.add(const SongLoadMore());
-    }
-
-    add(PlaybackPlay(nextSong));
+    final next = state.nextInOrder;
+    if (next != null) add(PlaybackPlayPath(next));
   }
 
-  Future<void> _onPlayPrevious(
+  void _onPlayPrevious(
     PlaybackPlayPrevious event,
     Emitter<PlaybackState> emit,
-  ) async {
-    final prevSong = state.previousSong;
-    if (prevSong == null) return;
-
-    add(PlaybackPlay(prevSong));
+  ) {
+    final previous = state.previousPath;
+    if (previous != null) add(PlaybackPlayPath(previous));
   }
 
   void _onToggleShuffle(
@@ -403,12 +637,12 @@ class PlaybackBloc extends Bloc<PlaybackEvent, PlaybackState> {
     Emitter<PlaybackState> emit,
   ) {
     if (state.isShuffled) {
-      emit(state.copyWith(isShuffled: false, shuffledList: const []));
+      emit(state.copyWith(isShuffled: false, shuffledOrder: const []));
     } else {
       emit(
         state.copyWith(
           isShuffled: true,
-          shuffledList: _shuffle(state.playbackList, first: state.song),
+          shuffledOrder: _shuffle(state.order, first: state.song?.path),
         ),
       );
     }
@@ -421,37 +655,34 @@ class PlaybackBloc extends Bloc<PlaybackEvent, PlaybackState> {
     }
     final path = event.song.path;
     // Already queued: the menu says so; the queue stays as it is.
-    if (state.playNextQueue.any((s) => s.path == path)) return;
-    emit(
-      _withoutUpcoming(path).copyWith(
-        playNextQueue: [...state.playNextQueue, event.song],
-      ),
-    );
+    if (state.playNext.contains(path)) return;
+    songs.put(event.song);
+    emit(_withoutUpcoming(path).copyWith(playNext: [...state.playNext, path]));
   }
 
-  /// The state with the song at [path] taken out of the rest of the play
-  /// order (not out of the songs already played), as it is being queued:
-  /// it then plays once, from the queue.
+  /// The state with [path] taken out of the rest of the play order (not out
+  /// of the songs already played), as it is being queued: it then plays
+  /// once, from the queue.
   PlaybackState _withoutUpcoming(String path) {
     final order = state.playOrder;
-    final at = order.indexWhere((s) => s.path == path, state.orderIndex + 1);
+    final at = order.indexOf(path, max(0, state.orderIndex + 1));
     if (at == -1) return state;
     final newOrder = [...order]..removeAt(at);
     final moved = {...state.movedToQueue, path};
     if (!state.isShuffled) {
-      return state.copyWith(playbackList: newOrder, movedToQueue: moved);
+      return state.copyWith(order: newOrder, movedToQueue: moved);
     }
-    // Also out of the plain list, so turning shuffle off doesn't bring it
+    // Also out of the plain order, so turning shuffle off doesn't bring it
     // back; its index is looked up again.
-    final playbackList = [
-      for (final s in state.playbackList)
-        if (s.path != path) s,
+    final plain = [
+      for (final p in state.order)
+        if (p != path) p,
     ];
     final current = state.anchorPath ?? state.song?.path;
     return state.copyWith(
-      shuffledList: newOrder,
-      playbackList: playbackList,
-      currentIndex: playbackList.indexWhere((s) => s.path == current),
+      shuffledOrder: newOrder,
+      order: plain,
+      currentIndex: current == null ? -1 : plain.indexOf(current),
       movedToQueue: moved,
     );
   }
@@ -464,11 +695,11 @@ class PlaybackBloc extends Bloc<PlaybackEvent, PlaybackState> {
     if (to == from) return;
 
     // Within the "play next" songs: only their order changes.
-    final queued = state.playNextQueue.length;
+    final queued = state.playNext.length;
     if (from < queued && to < queued) {
-      final queue = [...state.playNextQueue];
+      final queue = [...state.playNext];
       queue.insert(to, queue.removeAt(from));
-      emit(state.copyWith(playNextQueue: queue));
+      emit(state.copyWith(playNext: queue));
       return;
     }
     final moved = [...upNext];
@@ -484,12 +715,8 @@ class PlaybackBloc extends Bloc<PlaybackEvent, PlaybackState> {
     final index = event.index;
     if (index < 0 || index >= upNext.length) return;
 
-    if (index < state.playNextQueue.length) {
-      emit(
-        state.copyWith(
-          playNextQueue: [...state.playNextQueue]..removeAt(index),
-        ),
-      );
+    if (index < state.playNext.length) {
+      emit(state.copyWith(playNext: [...state.playNext]..removeAt(index)));
       return;
     }
     _setUpNext([...upNext]..removeAt(index), emit);
@@ -498,53 +725,51 @@ class PlaybackBloc extends Bloc<PlaybackEvent, PlaybackState> {
   /// Makes [upNext] what plays after the current song. The "play next"
   /// songs become part of the play order, and the edited order no longer
   /// follows the library (a library change would undo the edit).
-  void _setUpNext(List<SongModel> upNext, Emitter<PlaybackState> emit) {
-    final song = state.song;
+  void _setUpNext(List<String> upNext, Emitter<PlaybackState> emit) {
+    final song = state.song?.path;
     final order = state.playOrder;
     final index = song == null ? -1 : state.orderIndex;
     final played = index >= 0 && index < order.length
         ? order.sublist(0, index + 1)
-        : const <SongModel>[];
+        : const <String>[];
 
     // Each song once: the current song (or the song a "play next" song
     // follows) stays where it is; a song moved up is no longer "played".
-    final seen = <String>{?song?.path, ?state.anchorPath};
+    final seen = <String>{?song, ?state.anchorPath};
     final upcoming = [
-      for (final s in upNext)
-        if (seen.add(s.path)) s,
+      for (final path in upNext)
+        if (seen.add(path)) path,
     ];
-    final upcomingPaths = {for (final s in upcoming) s.path};
+    final upcomingPaths = upcoming.toSet();
     final newOrder = [
-      for (final s in played)
-        if (!upcomingPaths.contains(s.path)) s,
+      for (final path in played)
+        if (!upcomingPaths.contains(path)) path,
       ...upcoming,
     ];
 
-    // Shuffled: the order is the shuffled list; the plain list keeps its
+    // Shuffled: the order is the shuffled order; the plain order keeps its
     // order but loses removed songs and gains queued ones.
-    final List<SongModel> playbackList;
+    final List<String> plain;
     if (state.isShuffled) {
-      final inOrder = {for (final s in newOrder) s.path};
-      final known = {for (final s in state.playbackList) s.path};
-      playbackList = [
-        for (final s in state.playbackList)
-          if (inOrder.contains(s.path)) s,
-        for (final s in newOrder)
-          if (!known.contains(s.path)) s,
+      final inOrder = newOrder.toSet();
+      final known = state.order.toSet();
+      plain = [
+        for (final path in state.order)
+          if (inOrder.contains(path)) path,
+        for (final path in newOrder)
+          if (!known.contains(path)) path,
       ];
     } else {
-      playbackList = newOrder;
+      plain = newOrder;
     }
 
-    final anchor = state.anchorPath ?? song?.path;
+    final anchor = state.anchorPath ?? song;
     emit(
       state.copyWith(
-        playbackList: playbackList,
-        shuffledList: state.isShuffled ? newOrder : null,
-        playNextQueue: const [],
-        currentIndex: song == null
-            ? null
-            : playbackList.indexWhere((s) => s.path == anchor),
+        order: plain,
+        shuffledOrder: state.isShuffled ? newOrder : null,
+        playNext: const [],
+        currentIndex: anchor == null ? null : plain.indexOf(anchor),
         followsLibrary: false,
       ),
     );
@@ -556,13 +781,11 @@ class PlaybackBloc extends Bloc<PlaybackEvent, PlaybackState> {
       return;
     }
     final path = event.song.path;
+    songs.put(event.song);
     emit(
-      _withoutUpcoming(path).copyWith(
-        playNextQueue: [
-          event.song,
-          ...state.playNextQueue.where((s) => s.path != path),
-        ],
-      ),
+      _withoutUpcoming(
+        path,
+      ).copyWith(playNext: [path, ...state.playNext.where((p) => p != path)]),
     );
   }
 
@@ -603,38 +826,33 @@ class PlaybackBloc extends Bloc<PlaybackEvent, PlaybackState> {
     emit(state.copyWith(repeatMode: next));
   }
 
-  /// Returns [songs] in random order. When [first] is in [songs] it is moved
-  /// to the front, so the current song stays current.
-  List<SongModel> _shuffle(List<SongModel> songs, {SongModel? first}) {
-    final rest = [...songs];
-    SongModel? head;
-    if (first != null) {
-      final index = rest.indexWhere((s) => s.path == first.path);
-      if (index != -1) head = rest.removeAt(index);
-    }
+  /// Returns [paths] in random order. When [first] is in [paths] it is
+  /// moved to the front, so the current song stays current.
+  List<String> _shuffle(List<String> paths, {String? first}) {
+    final rest = [...paths];
+    final head = first != null && rest.remove(first) ? first : null;
     rest.shuffle(_random);
     return [?head, ...rest];
   }
 
-  /// Keeps the existing shuffled order for songs that are still in
-  /// [updated] (using their updated instances), drops removed songs and adds
-  /// newly loaded songs at the end in random order.
-  List<SongModel> _mergeShuffledList(
-    List<SongModel> shuffled,
-    List<SongModel> updated,
-    SongModel? current,
+  /// Keeps the existing shuffled order for paths still in [updated], drops
+  /// removed ones and adds new ones at the end in random order.
+  List<String> _mergeShuffled(
+    List<String> shuffled,
+    List<String> updated,
+    String? current,
   ) {
     if (shuffled.isEmpty) return _shuffle(updated, first: current);
 
-    final updatedByPath = {for (final s in updated) s.path: s};
-    final kept = <SongModel>[];
-    final keptPaths = <String>{};
-    for (final s in shuffled) {
-      final match = updatedByPath[s.path];
-      if (match != null && keptPaths.add(s.path)) kept.add(match);
-    }
-    final added = updated.where((s) => !keptPaths.contains(s.path)).toList()
-      ..shuffle(_random);
+    final inUpdated = updated.toSet();
+    final kept = <String>{
+      for (final path in shuffled)
+        if (inUpdated.contains(path)) path,
+    };
+    final added = [
+      for (final path in updated)
+        if (!kept.contains(path)) path,
+    ]..shuffle(_random);
     return [...kept, ...added];
   }
 
@@ -677,7 +895,15 @@ class PlaybackBloc extends Bloc<PlaybackEvent, PlaybackState> {
     }
 
     try {
-      await _repo.resume();
+      if (_needsSource) {
+        // A restored song the player couldn't load at start.
+        final position = _restoredPosition;
+        await _repo.play(state.song!.path);
+        _needsSource = false;
+        if (position > Duration.zero) await _repo.seek(position);
+      } else {
+        await _repo.resume();
+      }
       emit(
         state.copyWith(
           status: _repo.isPlaying
@@ -699,6 +925,11 @@ class PlaybackBloc extends Bloc<PlaybackEvent, PlaybackState> {
 
   Future<void> _onSeek(PlaybackSeek event, Emitter<PlaybackState> emit) async {
     if (state.song == null) return;
+    if (_needsSource) {
+      // Not loaded yet: play starts there.
+      _restoredPosition = event.position;
+      return;
+    }
     await _seekTo(event.position, emit);
   }
 
@@ -755,10 +986,17 @@ class PlaybackBloc extends Bloc<PlaybackEvent, PlaybackState> {
 
   @override
   Future<void> close() async {
+    await saveSession();
+    _positionSave?.cancel();
+    _queueSave?.cancel();
+    _playerSave?.cancel();
     _playDebounce?.cancel();
     _sleepTimer?.cancel();
+    _libraryRefresh?.cancel();
     await _songSub.cancel();
     await _removedSub.cancel();
+    await _changedSub.cancel();
+    await _libraryChangedSub.cancel();
     await _completeSub.cancel();
     await _durationSub.cancel();
     await _repo.dispose();

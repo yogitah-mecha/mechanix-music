@@ -49,6 +49,14 @@ class InMemorySongIndex implements SongIndex {
   }
 
   @override
+  Future<List<String>> listPaths({SongSort sort = SongSort.title}) async => [
+    for (final song
+        in songs.values.map(_copy).toList()
+          ..sort((a, b) => compareSongs(sort, a, b)))
+      song.path,
+  ];
+
+  @override
   Future<List<SongModel>> getByPaths(List<String> paths) async => [
     for (final path in paths)
       if (songs[path] case final song?) _copy(song),

@@ -19,7 +19,7 @@ import 'package:mechanix_music/features/music/data/repository/playback_repositor
 /// | MPRIS call | PlaybackEvent                                              |
 /// | ---------- | ---------------------------------------------------------- |
 /// | play       | `PlaybackResume` if a song is paused; otherwise            |
-/// |            | `PlaybackPlay(playbackList[currentIndex])` if list ≠ empty |
+/// |            | `PlaybackPlayPath(order[currentIndex])` if order ≠ empty   |
 /// | pause      | `PlaybackPause`                                            |
 /// | playPause  | pause if status is playing/loading, else play              |
 /// | stop       | `PlaybackStop`                                             |
@@ -116,11 +116,13 @@ class PlaybackMprisBridge implements MprisPlayerControl {
     }
     if (_isPlaying(state.status)) return;
 
-    final list = state.playbackList;
-    if (list.isEmpty) return;
+    final order = state.order;
+    if (order.isEmpty) return;
     final index = state.currentIndex;
-    final song = index >= 0 && index < list.length ? list[index] : list.first;
-    _bloc.add(PlaybackPlay(song));
+    final path = index >= 0 && index < order.length
+        ? order[index]
+        : order.first;
+    _bloc.add(PlaybackPlayPath(path));
   }
 
   @override

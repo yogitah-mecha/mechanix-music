@@ -35,6 +35,19 @@ class PlaybackRepositoryImpl extends PlaybackRepository {
   }
 
   @override
+  Future<void> prepare(String url) async {
+    try {
+      if (!await File(url).exists()) {
+        throw PlaybackFileNotFoundException('Playback file not found: $url');
+      }
+      await _audioPlayer.setSource(DeviceFileSource(url));
+    } catch (e) {
+      AppLogger.e('[PlaybackRepositoryImpl] Error preparing audio: $e');
+      rethrow;
+    }
+  }
+
+  @override
   Future<void> pause() async {
     try {
       await _audioPlayer.pause();

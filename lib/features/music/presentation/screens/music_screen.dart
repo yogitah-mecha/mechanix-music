@@ -1,3 +1,5 @@
+import 'dart:ui' show AppExitResponse;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:mechanix_music/core/utils/enums.dart';
@@ -24,6 +26,29 @@ class MusicScreen extends StatefulWidget {
 
 class _MusicScreenState extends State<MusicScreen> {
   MusicTab _currentTab = MusicTab.player;
+
+  /// Saves the playback session when the app is hidden or asked to close,
+  /// where the platform reports it (it is also saved while playing).
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    final playback = context.read<PlaybackBloc>();
+    _lifecycle = AppLifecycleListener(
+      onHide: playback.saveSession,
+      onExitRequested: () async {
+        await playback.saveSession();
+        return AppExitResponse.exit;
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
 
   static const List<Widget> _tabs = [
     NowPlayingLanding(),

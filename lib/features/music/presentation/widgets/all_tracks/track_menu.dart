@@ -64,7 +64,7 @@ class TrackMenu extends StatelessWidget {
         if (isPlaying) notify(l10n.playingNextSong(song.title));
       case TrackAction.addToQueue:
         final playback = context.read<PlaybackBloc>();
-        if (playback.state.playNextQueue.any((s) => s.path == song.path)) {
+        if (playback.state.playNext.contains(song.path)) {
           notify(l10n.alreadyInQueue);
           return;
         }

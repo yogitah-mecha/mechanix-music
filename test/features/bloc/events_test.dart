@@ -44,20 +44,22 @@ void main() {
         [const Duration(seconds: 5)],
       );
 
-      expect(PlaybackListUpdated([song]).props, [
-        [song],
-        true,
-        0,
+      expect(PlaybackPlayPath('/1.mp3').props, ['/1.mp3', false]);
+      expect(
+        PlaybackPlayPath('/1.mp3'),
+        isNot(PlaybackPlayPath('/1.mp3', fromQueue: true)),
+      );
+      expect(PlaybackPlayFromLibrary(song).props, [song]);
+      expect(PlaybackPlayFromList(song, const ['/1.mp3']).props, [
+        song,
+        ['/1.mp3'],
       ]);
       expect(
-        PlaybackListUpdated([song], followsLibrary: false),
-        isNot(PlaybackListUpdated([song])),
+        PlaybackPlayFromList(song, const ['/1.mp3']),
+        isNot(PlaybackPlayFromList(song, const ['/2.mp3'])),
       );
-
-      expect(PlaybackLibraryUpdated([song]).props, [
-        [song],
-        0,
-      ]);
+      expect(PlaybackLibraryChanged(), PlaybackLibraryChanged());
+      expect(PlaybackSongUpdated(song).props, [song]);
       expect(
         PlaybackDurationUpdated(const Duration(minutes: 1)).props,
         [const Duration(minutes: 1)],

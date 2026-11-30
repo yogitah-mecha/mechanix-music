@@ -145,7 +145,7 @@ class LandingControls extends StatelessWidget {
     if (data.hasSong) return () => bloc.add(const PlaybackResume());
     final first = bloc.state.upNext.firstOrNull;
     if (first == null) return null;
-    return () => bloc.add(PlaybackPlay(first));
+    return () => bloc.add(PlaybackPlayPath(first));
   }
 }
 

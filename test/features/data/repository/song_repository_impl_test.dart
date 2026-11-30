@@ -514,6 +514,19 @@ void main() {
         ['Charlie', 'Bravo'],
       );
     });
+
+    test('lists every path in the chosen order', () async {
+      expect(await repository.getSongPaths(), [
+        '/music/a.mp3',
+        '/music/b.mp3',
+        '/music/c.mp3',
+      ]);
+      expect(await repository.getSongPaths(sort: SongSort.dateAdded), [
+        '/music/a.mp3',
+        '/music/c.mp3',
+        '/music/b.mp3',
+      ]);
+    });
   });
 
   group('date added', () {
@@ -739,6 +752,34 @@ void main() {
       expect(await repository.syncInitialSongLibrary(), isTrue);
       await removed;
       expect(index.songs, isEmpty);
+    });
+
+    test('deletes and syncs announce a library change', () async {
+      index.putAll([makeSong('1', '/a.mp3', 'A')]);
+      final changes = <void>[];
+      final sub = repository.onLibraryChanged.listen(changes.add);
+      addTearDown(sub.cancel);
+
+      await repository.deleteSongByPath('/a.mp3');
+      await pumpEventQueue();
+      expect(changes, hasLength(1));
+
+      final gone = '${tempMusicDir.path}/gone.mp3';
+      index.putAll([makeSong('g', gone, 'Gone')]);
+      await repository.syncInitialSongLibrary();
+      await pumpEventQueue();
+      expect(changes, hasLength(2));
+    });
+
+    test('nothing to change announces no library change', () async {
+      final changes = <void>[];
+      final sub = repository.onLibraryChanged.listen(changes.add);
+      addTearDown(sub.cancel);
+
+      await repository.deleteSongByPath('/missing.mp3');
+      await repository.addSongsByPaths(const []);
+      await pumpEventQueue();
+      expect(changes, isEmpty);
     });
 
     test('deleting a song announces its path', () async {

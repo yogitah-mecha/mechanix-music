@@ -2,14 +2,22 @@ import 'package:equatable/equatable.dart';
 import 'package:mechanix_music/core/utils/enums.dart';
 import 'package:mechanix_music/features/music/data/models/song_model.dart';
 
+/// The player and its queue. The queue holds song paths only (a whole
+/// library is a few hundred KB of paths); the songs themselves are loaded
+/// when needed (see `SongLookup`).
 class PlaybackState extends Equatable {
   static const _unset = Object();
 
   final PlaybackStatus status;
-  final SongModel? song;
-  final List<SongModel> playbackList;
 
-  /// Index of [song] in [playbackList] (-1 when the song is not in the list).
+  /// The song playing (or paused, or loading).
+  final SongModel? song;
+
+  /// The play order: the library in the All tracks sort, or a playlist,
+  /// folder or search result.
+  final List<String> order;
+
+  /// Index of [song] in [order] (-1 when the song is not in it).
   final int currentIndex;
   final PlaybackErrorType? errorType;
   final Duration songDuration;
@@ -17,75 +25,68 @@ class PlaybackState extends Equatable {
   /// What happens when a song ends.
   final RepeatMode repeatMode;
 
-  /// Whether songs play in [shuffledList] order instead of [playbackList]
-  /// order.
+  /// Whether songs play in [shuffledOrder] instead of [order].
   final bool isShuffled;
 
-  /// The songs of [playbackList] in shuffled play order. Only used while
+  /// The paths of [order] in shuffled play order. Only used while
   /// [isShuffled] is true.
-  final List<SongModel> shuffledList;
+  final List<String> shuffledOrder;
 
   /// Songs the user chose to "play next", played before continuing the
   /// play order.
-  final List<SongModel> playNextQueue;
+  final List<String> playNext;
 
-  /// While a song from [playNextQueue] plays, the path of the last song
-  /// played from the play order (the place to continue from). Null
-  /// otherwise.
+  /// While a song from [playNext] plays, the path of the last song played
+  /// from the play order (the place to continue from). Null otherwise.
   final String? anchorPath;
 
   /// Active sleep timer, if any.
   final SleepTimerOption? sleepTimer;
 
-  /// Whether [playbackList] is the library and follows its changes (false
-  /// while a playlist or a folder is playing).
+  /// Whether [order] is the library and follows its changes (false while a
+  /// playlist, a folder or an edited queue is playing).
   final bool followsLibrary;
 
-  /// Songs moved from the rest of the play order into [playNextQueue], so
-  /// they play once. Library updates keep them out of the order.
+  /// Songs moved from the rest of the play order into [playNext], so they
+  /// play once. Library updates keep them out of the order.
   final Set<String> movedToQueue;
-
-  /// Library songs not loaded yet (when following the library).
-  final int unloadedCount;
 
   const PlaybackState({
     this.status = PlaybackStatus.initial,
     this.song,
-    this.playbackList = const [],
+    this.order = const [],
     this.currentIndex = 0,
     this.errorType,
     this.songDuration = Duration.zero,
     this.repeatMode = RepeatMode.off,
     this.isShuffled = false,
-    this.shuffledList = const [],
-    this.playNextQueue = const [],
+    this.shuffledOrder = const [],
+    this.playNext = const [],
     this.anchorPath,
     this.sleepTimer,
     this.followsLibrary = true,
     this.movedToQueue = const {},
-    this.unloadedCount = 0,
   });
 
-  /// The order songs are played in: shuffled or library order.
-  List<SongModel> get playOrder => isShuffled ? shuffledList : playbackList;
+  /// The order songs are played in: shuffled or not.
+  List<String> get playOrder => isShuffled ? shuffledOrder : order;
 
   /// Position of the current song in [playOrder]. Matches [currentIndex]
-  /// when not shuffled; songs are matched by path when shuffled.
+  /// when not shuffled; looked up by path when shuffled.
   int get orderIndex {
     if (!isShuffled) return currentIndex;
     final path = anchorPath ?? song?.path;
     if (path == null) return 0;
-    return shuffledList.indexWhere((s) => s.path == path);
+    return shuffledOrder.indexOf(path);
   }
 
-  /// The song that plays after the current one: the first queued "play
-  /// next" song, otherwise [nextInOrder].
-  SongModel? get nextSong =>
-      playNextQueue.isNotEmpty ? playNextQueue.first : nextInOrder;
+  /// The song that plays after the current one: the first "play next" song,
+  /// otherwise [nextInOrder].
+  String? get nextPath => playNext.isNotEmpty ? playNext.first : nextInOrder;
 
   /// The next song of the play order, if any. Wraps to the first song when
   /// [repeatMode] is [RepeatMode.all].
-  SongModel? get nextInOrder {
+  String? get nextInOrder {
     final order = playOrder;
     if (order.isEmpty) return null;
     final index = orderIndex;
@@ -94,49 +95,51 @@ class PlaybackState extends Equatable {
   }
 
   /// The song before the current one in [playOrder], if any.
-  SongModel? get previousSong {
+  String? get previousPath {
     final index = orderIndex;
     return index > 0 ? playOrder[index - 1] : null;
   }
 
-  bool get hasNext => nextSong != null;
-  bool get hasPrevious => previousSong != null;
+  bool get hasNext => nextPath != null;
+  bool get hasPrevious => previousPath != null;
 
-  /// Songs that will play after the current one: the "play next" queue,
+  /// Songs that will play after the current one: the "play next" songs,
   /// then the rest of the play order. When nothing is playing yet, the whole
   /// order.
-  List<SongModel> get upNext {
+  List<String> get upNext {
     final order = playOrder;
-    if (song == null) return [...playNextQueue, ...order];
+    if (song == null) return [...playNext, ...order];
     final index = orderIndex;
     final rest = index < 0 || index >= order.length
         ? order
         : order.sublist(index + 1);
-    return [...playNextQueue, ...rest];
+    return [...playNext, ...rest];
   }
 
   /// The whole queue for "Playing next", so nothing disappears as songs
   /// play: the songs already played from the play order, the current song,
-  /// the "play next" queue, then the rest of the order.
-  ({List<SongModel> songs, int currentIndex}) get queue {
+  /// the "play next" songs, then the rest of the order.
+  ({List<String> paths, int currentIndex}) get queue {
     final order = playOrder;
     final current = song;
     if (current == null) {
-      return (songs: [...playNextQueue, ...order], currentIndex: -1);
+      return (paths: [...playNext, ...order], currentIndex: -1);
     }
     final index = orderIndex;
     if (index < 0 || index >= order.length) {
       // The current song is not in the order (e.g. a folder song).
-      return (
-        songs: [current, ...playNextQueue, ...order],
-        currentIndex: 0,
-      );
+      return (paths: [current.path, ...playNext, ...order], currentIndex: 0);
     }
     // While a "play next" song plays, the order's song at [index] (the
     // anchor) was already played.
     final played = order.sublist(0, anchorPath != null ? index + 1 : index);
     return (
-      songs: [...played, current, ...playNextQueue, ...order.sublist(index + 1)],
+      paths: [
+        ...played,
+        current.path,
+        ...playNext,
+        ...order.sublist(index + 1),
+      ],
       currentIndex: played.length,
     );
   }
@@ -144,57 +147,52 @@ class PlaybackState extends Equatable {
   PlaybackState copyWith({
     PlaybackStatus? status,
     SongModel? song,
-    List<SongModel>? playbackList,
+    List<String>? order,
     int? currentIndex,
     PlaybackErrorType? errorType,
     Duration? songDuration,
     RepeatMode? repeatMode,
     bool? isShuffled,
-    List<SongModel>? shuffledList,
-    List<SongModel>? playNextQueue,
+    List<String>? shuffledOrder,
+    List<String>? playNext,
     Object? anchorPath = _unset,
     Object? sleepTimer = _unset,
     bool? followsLibrary,
     Set<String>? movedToQueue,
-    int? unloadedCount,
   }) => PlaybackState(
     status: status ?? this.status,
     song: song ?? this.song,
-    playbackList: playbackList ?? this.playbackList,
+    order: order ?? this.order,
     currentIndex: currentIndex ?? this.currentIndex,
     errorType: errorType ?? this.errorType,
     songDuration: songDuration ?? this.songDuration,
     repeatMode: repeatMode ?? this.repeatMode,
     isShuffled: isShuffled ?? this.isShuffled,
-    shuffledList: shuffledList ?? this.shuffledList,
-    playNextQueue: playNextQueue ?? this.playNextQueue,
-    anchorPath: anchorPath == _unset
-        ? this.anchorPath
-        : anchorPath as String?,
+    shuffledOrder: shuffledOrder ?? this.shuffledOrder,
+    playNext: playNext ?? this.playNext,
+    anchorPath: anchorPath == _unset ? this.anchorPath : anchorPath as String?,
     sleepTimer: sleepTimer == _unset
         ? this.sleepTimer
         : sleepTimer as SleepTimerOption?,
     followsLibrary: followsLibrary ?? this.followsLibrary,
     movedToQueue: movedToQueue ?? this.movedToQueue,
-    unloadedCount: unloadedCount ?? this.unloadedCount,
   );
 
   @override
   List<Object?> get props => [
     status,
     song,
-    playbackList,
+    order,
     currentIndex,
     errorType,
     songDuration,
     repeatMode,
     isShuffled,
-    shuffledList,
-    playNextQueue,
+    shuffledOrder,
+    playNext,
     anchorPath,
     sleepTimer,
     followsLibrary,
     movedToQueue,
-    unloadedCount,
   ];
 }

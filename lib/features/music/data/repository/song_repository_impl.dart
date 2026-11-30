@@ -81,6 +81,16 @@ class SongRepositoryImpl extends SongRepository {
   @override
   Stream<ScanProgress?> get onScanProgress => _onScanProgress.stream;
 
+  final StreamController<void> _onLibraryChanged =
+      StreamController<void>.broadcast();
+
+  @override
+  Stream<void> get onLibraryChanged => _onLibraryChanged.stream;
+
+  void _libraryChanged() {
+    if (!_onLibraryChanged.isClosed) _onLibraryChanged.add(null);
+  }
+
   void _reportScan(ScanProgress? progress) {
     if (!_onScanProgress.isClosed) _onScanProgress.add(progress);
   }
@@ -226,6 +236,7 @@ class SongRepositoryImpl extends SongRepository {
     await _onSongsRemoved.close();
     await _onSongMoved.close();
     await _onScanProgress.close();
+    await _onLibraryChanged.close();
     await _index.close();
     _opening = null;
     _favouritePaths = null;
@@ -290,8 +301,9 @@ class SongRepositoryImpl extends SongRepository {
 
       // 3. Drop the songs that are gone.
       await _index.delete(toRemove);
-      if (toRemove.isNotEmpty && !_onSongsRemoved.isClosed) {
-        _onSongsRemoved.add(toRemove);
+      if (toRemove.isNotEmpty) {
+        _libraryChanged();
+        if (!_onSongsRemoved.isClosed) _onSongsRemoved.add(toRemove);
       }
 
       // 4. Read tags off the UI isolate and save in batches.
@@ -316,6 +328,7 @@ class SongRepositoryImpl extends SongRepository {
           updated.add(await _withFileStat(song));
         }
         await _index.upsert(updated);
+        _libraryChanged();
         updatedCount += updated.length;
         _reportScan(ScanProgress(done: start + batch.length, total: total));
       }
@@ -382,6 +395,12 @@ class SongRepositoryImpl extends SongRepository {
   }
 
   @override
+  Future<List<String>> getSongPaths({SongSort sort = SongSort.title}) async {
+    await ensureOpen();
+    return _index.listPaths(sort: sort);
+  }
+
+  @override
   Future<void> addSongsByPaths(List<String> paths) async {
     if (paths.isEmpty) return;
     await ensureOpen();
@@ -412,6 +431,7 @@ class SongRepositoryImpl extends SongRepository {
     }
 
     await _index.upsert(added);
+    if (added.isNotEmpty) _libraryChanged();
     for (final song in added) {
       AppLogger.i('[SongRepository] Added to library: ${song.title}');
       _onSongChanged.add(SongChange(type: SongChangeType.upsert, song: song));
@@ -447,6 +467,7 @@ class SongRepositoryImpl extends SongRepository {
 
     final removed = [for (final song in songs) song.path];
     await _index.delete(removed);
+    _libraryChanged();
     if (!_onSongsRemoved.isClosed) _onSongsRemoved.add(removed);
     if (!_onSongChanged.isClosed) {
       for (final song in songs) {
@@ -782,6 +803,7 @@ class SongRepositoryImpl extends SongRepository {
       if (existing.isNotEmpty) _keepIdentity(song, existing.first);
 
       await _index.upsert([await _withFileStat(song)]);
+      _libraryChanged();
       AppLogger.i('[FileWatcher] Upserted: $path');
       _onSongChanged.add(
         SongChange(type: SongChangeType.upsert, song: _decorate(song)),
@@ -810,6 +832,7 @@ class SongRepositoryImpl extends SongRepository {
 
       await _index.delete([oldPath]);
       await _index.upsert([await _withFileStat(updated)]);
+      _libraryChanged();
 
       // Favourites are stored by path, so the favourite moves too.
       if (existing.isFavourite) {

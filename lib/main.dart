@@ -17,6 +17,7 @@ import 'package:mechanix_music/features/music/data/repository/playback_repositor
 import 'package:mechanix_music/features/music/data/repository/playback_repository_impl.dart';
 import 'package:mechanix_music/features/music/data/services/audio_output_service.dart';
 import 'package:mechanix_music/features/music/data/services/favourites_store.dart';
+import 'package:mechanix_music/features/music/data/services/session_store.dart';
 import 'package:mechanix_music/features/music/data/repository/recent_search_repository.dart';
 import 'package:mechanix_music/features/music/data/repository/recent_search_repository_impl.dart';
 import 'package:mechanix_music/features/music/presentation/screens/music_screen.dart';
@@ -66,9 +67,11 @@ void main() {
                   ..add(const PlaylistsRequested()),
           ),
           BlocProvider(
+            // Restores the last session and keeps it saved.
             create: (context) => PlaybackBloc(
               context.read<PlaybackRepository>(),
               context.read<SongBloc>(),
+              sessionStore: SessionStore(),
             ),
           ),
         ],

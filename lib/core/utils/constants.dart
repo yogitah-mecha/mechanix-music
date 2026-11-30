@@ -28,6 +28,23 @@ class Constants {
   /// every song's tags in memory at once.
   static const int scanBatchSize = 50;
 
+  /// The last session's song, position and modes (relative to `$HOME`);
+  /// small, saved often while playing.
+  static const String sessionFilePath =
+      '.config/mechanix_apps/music/session.json';
+
+  /// The last session's queue (relative to `$HOME`); saved when the queue
+  /// changes.
+  static const String sessionQueueFilePath =
+      '.config/mechanix_apps/music/session_queue.json';
+
+  /// How often the position of a playing song is saved.
+  static const Duration sessionSaveInterval = Duration(seconds: 5);
+
+  /// Wait after a change before the session is saved, so quick changes
+  /// cause one write.
+  static const Duration sessionSaveDelay = Duration(milliseconds: 500);
+
   /// Maximum number of songs kept in the recent searches.
   static const int recentSearchesLimit = 10;
 
@@ -43,6 +60,14 @@ class Constants {
     '.opus',
   ];
   static const int pageSize = 20;
+
+  /// Songs after a missing one checked for missing files at once (a whole
+  /// folder may be gone); the next ones are checked when reached.
+  static const int missingCheckLimit = 50;
+
+  /// Wait after a library change before the play queue reads the library
+  /// again, so a scan's batches cause one read.
+  static const Duration queueRefreshDelay = Duration(milliseconds: 300);
   static const loadMoreSongsThreshold =
       5; // to fetch next songs on list when 5 are remain.
 

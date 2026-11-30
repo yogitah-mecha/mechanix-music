@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mechanix_music/core/exceptions/app_exceptions.dart';
 import 'package:mechanix_music/features/music/data/repository/playback_repository_impl.dart';
 import 'package:mocktail/mocktail.dart';
 
@@ -54,6 +55,30 @@ void main() {
           await tempFile.delete();
         }
       }
+    });
+  });
+
+  group('prepare', () {
+    test('loads the file without playing it', () async {
+      when(() => player.setSource(any())).thenAnswer((_) async {});
+      final tempFile = File('${Directory.systemTemp.path}/prepare_song.mp3');
+      await tempFile.create();
+      addTearDown(tempFile.delete);
+
+      await repository.prepare(tempFile.path);
+
+      final captured =
+          verify(() => player.setSource(captureAny())).captured.single
+              as DeviceFileSource;
+      expect(captured.path, tempFile.path);
+      verifyNever(() => player.play(any()));
+    });
+
+    test('a missing file throws PlaybackFileNotFoundException', () {
+      expect(
+        repository.prepare('/no/such/song.mp3'),
+        throwsA(isA<PlaybackFileNotFoundException>()),
+      );
     });
   });
 

@@ -69,6 +69,7 @@ void main() {
 
   group('toMpris', () {
     final songs = [song('0'), song('1'), song('2')];
+    final order = [for (final s in songs) s.path];
 
     test('empty state is stopped with no track', () {
       expect(
@@ -79,25 +80,25 @@ void main() {
 
     test('hasNext / hasPrevious map to canGoNext / canGoPrevious', () {
       final middle = PlaybackStateMapper.toMpris(
-        PlaybackState(song: songs[1], playbackList: songs, currentIndex: 1),
+        PlaybackState(song: songs[1], order: order, currentIndex: 1),
       );
       expect(middle.canGoNext, isTrue);
       expect(middle.canGoPrevious, isTrue);
 
       final first = PlaybackStateMapper.toMpris(
-        PlaybackState(song: songs[0], playbackList: songs, currentIndex: 0),
+        PlaybackState(song: songs[0], order: order, currentIndex: 0),
       );
       expect(first.canGoPrevious, isFalse);
 
       final last = PlaybackStateMapper.toMpris(
-        PlaybackState(song: songs[2], playbackList: songs, currentIndex: 2),
+        PlaybackState(song: songs[2], order: order, currentIndex: 2),
       );
       expect(last.canGoNext, isFalse);
     });
 
     test('canSeek needs a song and a known duration', () {
       final unknown = PlaybackStateMapper.toMpris(
-        PlaybackState(song: songs[0], playbackList: songs),
+        PlaybackState(song: songs[0], order: order),
       );
       expect(unknown.canSeek, isFalse);
       expect(unknown.track!.length, isNull);
@@ -105,7 +106,7 @@ void main() {
       final known = PlaybackStateMapper.toMpris(
         PlaybackState(
           song: songs[0],
-          playbackList: songs,
+          order: order,
           songDuration: const Duration(seconds: 90),
         ),
       );

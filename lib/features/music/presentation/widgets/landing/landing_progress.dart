@@ -55,6 +55,7 @@ class _PositionedProgressState extends State<_PositionedProgress> {
   Duration _position = Duration.zero;
 
   StreamSubscription<Duration>? _positionSub;
+  StreamSubscription<void>? _seekSub;
 
   /// What the bar shows (0–1) and the elapsed label (whole seconds). Only
   /// the bar and that label listen, so position ticks rebuild nothing else
@@ -66,12 +67,30 @@ class _PositionedProgressState extends State<_PositionedProgress> {
   void initState() {
     super.initState();
     if (widget.hasSong) {
-      _positionSub = context.read<PlaybackRepository>().onPositionChanged
-          .listen((position) {
-            _position = position;
-            _update();
-          });
+      final repository = context.read<PlaybackRepository>();
+      _positionSub = repository.onPositionChanged.listen((position) {
+        _position = position;
+        _update();
+      });
+      // While paused no positions arrive (e.g. a restored song at its saved
+      // position): read it now and after each seek.
+      _readPosition(repository);
+      _seekSub = repository.onSeekComplete.listen(
+        (_) => _readPosition(repository),
+      );
     }
+  }
+
+  Future<void> _readPosition(PlaybackRepository repository) async {
+    final Duration? position;
+    try {
+      position = await repository.getCurrentPosition();
+    } catch (_) {
+      return;
+    }
+    if (!mounted || position == null) return;
+    _position = position;
+    _update();
   }
 
   @override
@@ -83,6 +102,7 @@ class _PositionedProgressState extends State<_PositionedProgress> {
   @override
   void dispose() {
     _positionSub?.cancel();
+    _seekSub?.cancel();
     _fraction.dispose();
     _elapsedSeconds.dispose();
     super.dispose();

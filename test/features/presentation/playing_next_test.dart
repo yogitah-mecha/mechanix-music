@@ -10,6 +10,7 @@ import 'package:mechanix_music/features/music/bloc/player/player_bloc.dart';
 import 'package:mechanix_music/features/music/bloc/player/player_event.dart';
 import 'package:mechanix_music/features/music/bloc/player/player_state.dart';
 import 'package:mechanix_music/features/music/data/models/song_model.dart';
+import 'package:mechanix_music/features/music/data/services/song_lookup.dart';
 import 'package:mechanix_music/features/music/presentation/widgets/landing/playing_next.dart';
 import 'package:mechanix_music/l10n/music_localizations.dart';
 import 'package:mocktail/mocktail.dart';
@@ -27,7 +28,7 @@ final songs = List.generate(
 PlaybackState playing(int current) => PlaybackState(
   status: PlaybackStatus.playing,
   song: songs[current],
-  playbackList: songs,
+  order: [for (final s in songs) s.path],
   currentIndex: current,
 );
 
@@ -42,6 +43,15 @@ void main() {
     states = StreamController<PlaybackState>.broadcast();
     // Playing 1: song 0 played, songs 2, 3 and 4 to come.
     whenListen(bloc, states.stream, initialState: playing(1));
+    // Tiles load their songs by path.
+    when(() => bloc.songs).thenReturn(
+      SongLookup(
+        (paths) async => [
+          for (final s in songs)
+            if (paths.contains(s.path)) s,
+        ],
+      ),
+    );
   });
 
   tearDown(() => states.close());
@@ -163,30 +173,26 @@ void main() {
     expect(removeButton(2), findsNothing);
   });
 
-  testWidgets('reaching the last song asks for more songs', (tester) async {
+  testWidgets('tiles show their songs, loaded by path', (tester) async {
     await pumpPlayingNext(tester);
-    await tester.dragUntilVisible(
-      find.byKey(ValueKey('playing_next_${songs.last.path}')),
-      find.byKey(const ValueKey('playing_next_list')),
-      const Offset(-200, 0),
-    );
 
-    verify(
-      () => bloc.add(const PlaybackQueueEndReached()),
-    ).called(greaterThan(0));
+    expect(find.text('Song 1'), findsOneWidget);
+    expect(find.text('Song 2'), findsOneWidget);
   });
 
-  testWidgets('the count includes library songs not loaded yet', (
-    tester,
-  ) async {
-    whenListen(
-      bloc,
-      states.stream,
-      initialState: playing(1).copyWith(unloadedCount: 26),
-    );
+  testWidgets('the count is the songs to come', (tester) async {
     await pumpPlayingNext(tester);
 
-    // Songs 2, 3 and 4 plus 26 not loaded yet.
-    expect(find.text('[29]'), findsOneWidget);
+    // Songs 2, 3 and 4.
+    expect(find.text('[03]'), findsOneWidget);
+  });
+
+  testWidgets('tapping a song to come plays it', (tester) async {
+    await pumpPlayingNext(tester);
+
+    await tester.tap(find.byKey(ValueKey('playing_next_${songs[2].path}')));
+    await tester.pump();
+
+    verify(() => bloc.add(PlaybackPlay(songs[2]))).called(1);
   });
 }

@@ -39,6 +39,7 @@ SongModel song(String id) => SongModel(
 );
 
 final songs = List.generate(3, (i) => song('$i'));
+final order = [for (final s in songs) s.path];
 
 void main() {
   late MockPlaybackBloc bloc;
@@ -92,7 +93,7 @@ void main() {
       final state = PlaybackState(
         status: PlaybackStatus.playing,
         song: songs[0],
-        playbackList: songs,
+        order: order,
       );
       givenState(state);
 
@@ -110,7 +111,7 @@ void main() {
       final paused = PlaybackState(
         status: PlaybackStatus.paused,
         song: songs[1],
-        playbackList: songs,
+        order: order,
         currentIndex: 1,
       );
       states.add(paused);
@@ -209,16 +210,16 @@ void main() {
       verify(() => bloc.add(const PlaybackResume())).called(1);
     });
 
-    test('play with nothing loaded plays list[currentIndex]', () async {
-      givenState(PlaybackState(playbackList: songs, currentIndex: 2));
+    test('play with nothing loaded plays order[currentIndex]', () async {
+      givenState(PlaybackState(order: order, currentIndex: 2));
       await bridge.play();
-      verify(() => bloc.add(PlaybackPlay(songs[2]))).called(1);
+      verify(() => bloc.add(PlaybackPlayPath(songs[2].path))).called(1);
     });
 
     test('play with an out-of-range index plays the first song', () async {
-      givenState(PlaybackState(playbackList: songs, currentIndex: -1));
+      givenState(PlaybackState(order: order, currentIndex: -1));
       await bridge.play();
-      verify(() => bloc.add(PlaybackPlay(songs[0]))).called(1);
+      verify(() => bloc.add(PlaybackPlayPath(songs[0].path))).called(1);
     });
 
     test('play with an empty list adds nothing', () async {
@@ -231,7 +232,7 @@ void main() {
         PlaybackState(
           status: PlaybackStatus.playing,
           song: songs[0],
-          playbackList: songs,
+          order: order,
         ),
       );
       await bridge.play();

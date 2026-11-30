@@ -16,6 +16,9 @@ import 'package:widgets/widgets.dart';
 ///
 /// The edit button turns on editing: songs still to come can be moved
 /// (long-press, then drag) or removed with ×.
+///
+/// The queue is a list of paths; a tile loads its song when it is built
+/// (see `PlaybackBloc.songs`), so a whole library queue stays cheap.
 class PlayingNext extends StatefulWidget {
   const PlayingNext({super.key});
 
@@ -73,24 +76,21 @@ class _PlayingNextState extends State<PlayingNext> {
     // duration, sleep timer…); the queue is only rebuilt when it changes.
     return BlocSelector<PlaybackBloc, PlaybackState, Object?>(
       selector: (s) => (
-        s.playbackList,
-        s.shuffledList,
-        s.playNextQueue,
+        s.order,
+        s.shuffledOrder,
+        s.playNext,
         s.isShuffled,
         s.song?.path,
         s.currentIndex,
         s.anchorPath,
-        s.unloadedCount,
       ),
       builder: (context, _) {
         final state = context.read<PlaybackBloc>().state;
         final queue = state.queue; // once
-        final songs = queue.songs;
+        final paths = queue.paths;
         final current = queue.currentIndex;
-        final upcoming = songs.length - current - 1;
-        // Includes songs not loaded yet, so it stays put while scrolling.
-        final toCome = upcoming + state.unloadedCount;
-        final count = toCome.toString().padLeft(2, '0');
+        final upcoming = paths.length - current - 1;
+        final count = upcoming.toString().padLeft(2, '0');
         _scrollToCurrent(current);
         // Nothing left to edit: editing ends (and stays off when songs are
         // queued again).
@@ -138,7 +138,7 @@ class _PlayingNextState extends State<PlayingNext> {
             const SizedBox(height: 12),
             SizedBox(
               height: PlayingNext.artworkSize + 48,
-              child: songs.isEmpty
+              child: paths.isEmpty
                   ? Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 20),
                       child: Text(
@@ -151,7 +151,7 @@ class _PlayingNextState extends State<PlayingNext> {
                   : editing
                   ? _EditableQueue(
                       controller: _scroll,
-                      songs: songs,
+                      paths: paths,
                       current: current,
                     )
                   : ListView.separated(
@@ -159,17 +159,14 @@ class _PlayingNextState extends State<PlayingNext> {
                       controller: _scroll,
                       scrollDirection: Axis.horizontal,
                       padding: const EdgeInsets.symmetric(horizontal: 20),
-                      itemCount: songs.length,
+                      itemCount: paths.length,
                       separatorBuilder: (_, _) =>
                           const SizedBox(width: PlayingNext._gap),
-                      itemBuilder: (context, index) {
-                        _loadMoreAt(context, index, songs.length);
-                        return _UpNextTile(
-                          song: songs[index],
-                          isCurrent: index == current,
-                          isPlayed: index < current,
-                        );
-                      },
+                      itemBuilder: (context, index) => _UpNextTile(
+                        path: paths[index],
+                        isCurrent: index == current,
+                        isPlayed: index < current,
+                      ),
                     ),
             ),
           ],
@@ -185,17 +182,17 @@ class _PlayingNextState extends State<PlayingNext> {
 class _EditableQueue extends StatelessWidget {
   const _EditableQueue({
     required this.controller,
-    required this.songs,
+    required this.paths,
     required this.current,
   });
 
   final ScrollController controller;
-  final List<SongModel> songs;
+  final List<String> paths;
 
-  /// Index of the current song in [songs]; -1 when nothing is loaded.
+  /// Index of the current song in [paths]; -1 when nothing plays.
   final int current;
 
-  /// Position in [PlaybackState.upNext] of the song at [index] in [songs].
+  /// Position in [PlaybackState.upNext] of the song at [index] in [paths].
   int _upNextIndex(int index) => index - current - 1;
 
   void _onReorder(BuildContext context, int from, int to) {
@@ -214,16 +211,15 @@ class _EditableQueue extends StatelessWidget {
       scrollDirection: Axis.horizontal,
       padding: const EdgeInsets.symmetric(horizontal: 20),
       buildDefaultDragHandles: false,
-      itemCount: songs.length,
+      itemCount: paths.length,
       onReorderItem: (from, to) => _onReorder(context, from, to),
       proxyDecorator: (child, _, _) =>
           Material(type: MaterialType.transparency, child: child),
       itemBuilder: (context, index) {
-        _loadMoreAt(context, index, songs.length);
-        final song = songs[index];
+        final path = paths[index];
         final upcoming = index > current;
         final tile = _UpNextTile(
-          song: song,
+          path: path,
           isCurrent: index == current,
           isPlayed: index < current,
           editing: true,
@@ -234,7 +230,7 @@ class _EditableQueue extends StatelessWidget {
               : null,
         );
         return Padding(
-          key: ValueKey('playing_next_edit_${index}_${song.path}'),
+          key: ValueKey('playing_next_edit_${index}_$path'),
           padding: const EdgeInsets.only(right: PlayingNext._gap),
           child: upcoming
               ? ReorderableDelayedDragStartListener(index: index, child: tile)
@@ -245,23 +241,18 @@ class _EditableQueue extends StatelessWidget {
   }
 }
 
-/// Loads more songs when the last tile is built.
-void _loadMoreAt(BuildContext context, int index, int length) {
-  if (index == length - 1) {
-    context.read<PlaybackBloc>().add(const PlaybackQueueEndReached());
-  }
-}
-
-class _UpNextTile extends StatelessWidget {
+/// A song of the queue, loaded by [path] when the tile is built (an empty
+/// placeholder until then).
+class _UpNextTile extends StatefulWidget {
   const _UpNextTile({
-    required this.song,
+    required this.path,
     this.isCurrent = false,
     this.isPlayed = false,
     this.editing = false,
     this.onRemove,
   });
 
-  final SongModel song;
+  final String path;
 
   /// The song playing now: accent border and title.
   final bool isCurrent;
@@ -276,20 +267,56 @@ class _UpNextTile extends StatelessWidget {
   final VoidCallback? onRemove;
 
   @override
+  State<_UpNextTile> createState() => _UpNextTileState();
+}
+
+class _UpNextTileState extends State<_UpNextTile> {
+  SongModel? _song;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(_UpNextTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.path != widget.path) _load();
+  }
+
+  void _load() {
+    final path = widget.path;
+    final songs = context.read<PlaybackBloc>().songs;
+    _song = songs.peek(path);
+    if (_song != null) return;
+    songs.get(path).then((song) {
+      if (mounted && widget.path == path) setState(() => _song = song);
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     const size = PlayingNext.artworkSize;
+    final song = _song;
+    final isCurrent = widget.isCurrent;
+    final editing = widget.editing;
 
     return Opacity(
-      opacity: isPlayed ? 0.4 : 1,
+      opacity: widget.isPlayed ? 0.4 : 1,
       child: GestureDetector(
-        key: ValueKey('playing_next_${song.path}'),
+        key: ValueKey('playing_next_${widget.path}'),
         behavior: HitTestBehavior.opaque,
         // Tapping the current song does nothing; any other song plays.
         onTap: isCurrent || editing
             ? null
-            : () => context.read<PlaybackBloc>().add(PlaybackPlay(song)),
+            : () => context.read<PlaybackBloc>().add(
+                song != null
+                    ? PlaybackPlay(song)
+                    : PlaybackPlayPath(widget.path),
+              ),
         child: SizedBox(
           width: size,
           child: Column(
@@ -313,12 +340,14 @@ class _UpNextTile extends StatelessWidget {
                       fit: StackFit.expand,
                       children: [
                         _Artwork(song: song),
-                        if (onRemove case final remove?)
+                        if (widget.onRemove case final remove?)
                           Positioned(
                             top: -4,
                             right: -4,
                             child: _RemoveButton(
-                              key: ValueKey('playing_next_remove_${song.path}'),
+                              key: ValueKey(
+                                'playing_next_remove_${widget.path}',
+                              ),
                               onPressed: remove,
                             ),
                           ),
@@ -329,7 +358,7 @@ class _UpNextTile extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               Text(
-                song.title,
+                song?.title ?? '',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.bodyMedium?.copyWith(
@@ -340,7 +369,7 @@ class _UpNextTile extends StatelessWidget {
               ),
               const SizedBox(height: 6),
               Text(
-                song.artist,
+                song?.artist ?? '',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.bodySmall?.copyWith(
@@ -390,11 +419,12 @@ class _RemoveButton extends StatelessWidget {
 class _Artwork extends StatelessWidget {
   const _Artwork({required this.song});
 
-  final SongModel song;
+  /// Null while loading: the placeholder shows.
+  final SongModel? song;
 
   @override
   Widget build(BuildContext context) {
-    final bytes = ArtworkCache.decode(song.artworkBase64);
+    final bytes = ArtworkCache.decode(song?.artworkBase64);
     final cacheSize =
         (PlayingNext.artworkSize * MediaQuery.devicePixelRatioOf(context))
             .ceil();

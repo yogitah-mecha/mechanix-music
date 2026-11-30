@@ -23,6 +23,41 @@ class PlaybackPlay extends PlaybackEvent {
   List<Object?> get props => [song, fromQueue];
 }
 
+/// Plays the song at [path] (loaded from the library first). Nothing
+/// happens when no song is at [path].
+class PlaybackPlayPath extends PlaybackEvent {
+  final String path;
+
+  /// As [PlaybackPlay.fromQueue].
+  final bool fromQueue;
+
+  const PlaybackPlayPath(this.path, {this.fromQueue = false});
+
+  @override
+  List<Object?> get props => [path, fromQueue];
+}
+
+/// Plays [song] with the whole library, in the All tracks sort, as the
+/// queue. The queue then follows library changes.
+class PlaybackPlayFromLibrary extends PlaybackEvent {
+  final SongModel song;
+  const PlaybackPlayFromLibrary(this.song);
+
+  @override
+  List<Object?> get props => [song];
+}
+
+/// Plays [song] with [paths] (a playlist, folder or search result) as the
+/// queue. Library changes leave this queue alone.
+class PlaybackPlayFromList extends PlaybackEvent {
+  final SongModel song;
+  final List<String> paths;
+  const PlaybackPlayFromList(this.song, this.paths);
+
+  @override
+  List<Object?> get props => [song, paths];
+}
+
 class PlaybackPause extends PlaybackEvent {
   const PlaybackPause();
 }
@@ -60,32 +95,6 @@ class PlaybackPlayPrevious extends PlaybackEvent {
   const PlaybackPlayPrevious();
 }
 
-/// Sets the play queue.
-///
-/// [followsLibrary] is true when [playbackList] is the library (All tracks):
-/// the queue then keeps following library changes. A playlist or a folder
-/// passes false, so library updates no longer replace it.
-class PlaybackListUpdated extends PlaybackEvent {
-  final List<SongModel> playbackList;
-  final bool followsLibrary;
-
-  /// Library songs not loaded yet (with [followsLibrary]).
-  final int unloadedCount;
-  const PlaybackListUpdated(
-    this.playbackList, {
-    this.followsLibrary = true,
-    this.unloadedCount = 0,
-  });
-
-  @override
-  List<Object?> get props => [playbackList, followsLibrary, unloadedCount];
-}
-
-/// "Playing next" reached its last song.
-class PlaybackQueueEndReached extends PlaybackEvent {
-  const PlaybackQueueEndReached();
-}
-
 /// Songs whose file is gone.
 class PlaybackSongsRemoved extends PlaybackEvent {
   final List<String> paths;
@@ -95,17 +104,20 @@ class PlaybackSongsRemoved extends PlaybackEvent {
   List<Object?> get props => [paths];
 }
 
-/// The library list changed (from SongBloc). Only applied while the queue
-/// follows the library.
-class PlaybackLibraryUpdated extends PlaybackEvent {
-  final List<SongModel> songs;
+/// The library or its sort changed: a queue that follows the library reads
+/// the library's paths again.
+class PlaybackLibraryChanged extends PlaybackEvent {
+  const PlaybackLibraryChanged();
+}
 
-  /// Library songs not loaded yet.
-  final int unloadedCount;
-  const PlaybackLibraryUpdated(this.songs, {this.unloadedCount = 0});
+/// A library song changed (its tags or favourite): the current song is
+/// shown with the new data.
+class PlaybackSongUpdated extends PlaybackEvent {
+  final SongModel song;
+  const PlaybackSongUpdated(this.song);
 
   @override
-  List<Object?> get props => [songs, unloadedCount];
+  List<Object?> get props => [song];
 }
 
 class PlaybackDurationUpdated extends PlaybackEvent {
@@ -179,4 +191,9 @@ class PlaybackSetSleepTimer extends PlaybackEvent {
 /// The timed sleep timer ran out.
 class PlaybackSleepTimerElapsed extends PlaybackEvent {
   const PlaybackSleepTimerElapsed();
+}
+
+/// Restores the last saved session (paused), unless a song plays already.
+class PlaybackSessionRestore extends PlaybackEvent {
+  const PlaybackSessionRestore();
 }

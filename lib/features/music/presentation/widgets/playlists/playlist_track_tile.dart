@@ -31,9 +31,9 @@ class PlaylistTrackTile extends StatelessWidget {
   final List<SongModel> playlistSongs;
 
   void _play(BuildContext context) {
-    final playback = context.read<PlaybackBloc>();
-    playback.add(PlaybackListUpdated(playlistSongs, followsLibrary: false));
-    playback.add(PlaybackPlay(song));
+    context.read<PlaybackBloc>().add(
+      PlaybackPlayFromList(song, [for (final s in playlistSongs) s.path]),
+    );
   }
 
   @override

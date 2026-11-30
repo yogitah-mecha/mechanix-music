@@ -83,7 +83,7 @@ void main() {
         PlaybackState(
           status: PlaybackStatus.playing,
           song: playingSong,
-          playNextQueue: [song],
+          playNext: [song.path],
         ),
       );
 

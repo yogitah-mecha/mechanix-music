@@ -102,12 +102,12 @@ void main() {
     });
 
     testWidgets('starts the queue when nothing is loaded', (tester) async {
-      withState(PlaybackState(playbackList: [song]));
+      withState(PlaybackState(order: [song.path]));
       await pumpApp(tester);
 
       await tester.sendKeyEvent(LogicalKeyboardKey.space);
 
-      verify(() => bloc.add(PlaybackPlay(song))).called(1);
+      verify(() => bloc.add(PlaybackPlayPath(song.path))).called(1);
     });
 
     testWidgets('does not also press the focused button', (tester) async {

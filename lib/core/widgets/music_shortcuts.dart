@@ -115,7 +115,7 @@ class _MusicShortcutsState extends State<MusicShortcuts> {
     } else if (state.song != null) {
       bloc.add(const PlaybackResume());
     } else if (state.upNext.firstOrNull case final first?) {
-      bloc.add(PlaybackPlay(first));
+      bloc.add(PlaybackPlayPath(first));
     } else {
       return false;
     }
