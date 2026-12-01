@@ -31,18 +31,24 @@ enum TrackAction {
 ///
 /// All tracks shows every action. Playlist rows hide "Add to playlist" and
 /// "Set sleep timer" and add "Remove" (from the playlist) via [onRemove].
+/// Favourites rows also hide the favourite toggle ([showFavourite]): there
+/// "Remove" is the same action, as in other playlists.
 class TrackMenu extends StatelessWidget {
   const TrackMenu({
     super.key,
     required this.song,
     this.showAddToPlaylist = true,
     this.showSleepTimer = true,
+    this.showFavourite = true,
     this.onRemove,
   });
 
   final SongModel song;
   final bool showAddToPlaylist;
   final bool showSleepTimer;
+
+  /// Shows "Add to / Remove from favourite".
+  final bool showFavourite;
 
   /// Shows a "Remove" entry when set.
   final VoidCallback? onRemove;
@@ -182,11 +188,12 @@ class TrackMenu extends StatelessWidget {
             ),
             l10n.addToPlaylist,
           ),
-        item(
-          TrackAction.favourite,
-          Icon(song.isFavourite ? Icons.star : Icons.star_border),
-          song.isFavourite ? l10n.removeFromFavourite : l10n.addToFavourite,
-        ),
+        if (showFavourite)
+          item(
+            TrackAction.favourite,
+            Icon(song.isFavourite ? Icons.star : Icons.star_border),
+            song.isFavourite ? l10n.removeFromFavourite : l10n.addToFavourite,
+          ),
         if (showSleepTimer)
           item(
             TrackAction.sleepTimer,

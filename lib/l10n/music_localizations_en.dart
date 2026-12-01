@@ -260,7 +260,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get searchHint => 'Search tracks, artists or playlist';
 
   @override
-  String get noTracksFound => 'No Tracks Available';
+  String get noTracksFound => 'No tracks available';
 
   @override
   String get recent => 'Recent';

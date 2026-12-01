@@ -5,6 +5,7 @@ import 'package:mechanix_music/features/music/bloc/player/player_bloc.dart';
 import 'package:mechanix_music/features/music/bloc/player/player_event.dart';
 import 'package:mechanix_music/features/music/bloc/player/player_state.dart';
 import 'package:mechanix_music/features/music/bloc/playlist/playlist_bloc.dart';
+import 'package:mechanix_music/features/music/data/models/playlist_model.dart';
 import 'package:mechanix_music/features/music/data/models/song_model.dart';
 import 'package:mechanix_music/features/music/presentation/widgets/all_tracks/track_artwork.dart';
 import 'package:mechanix_music/features/music/presentation/widgets/all_tracks/track_menu.dart';
@@ -98,6 +99,7 @@ class PlaylistTrackTile extends StatelessWidget {
               song: song,
               showAddToPlaylist: false,
               showSleepTimer: false,
+              showFavourite: playlistId != PlaylistModel.favouritesId,
               onRemove: () => context.read<PlaylistBloc>().add(
                 PlaylistSongRemoved(playlistId, song.path),
               ),

@@ -45,6 +45,26 @@ void main() {
   void withState(PlaybackState state) =>
       whenListen(bloc, const Stream<PlaybackState>.empty(), initialState: state);
 
+  /// Shows the track menu of [song] (the button, not opened).
+  Future<void> pumpMenu(WidgetTester tester, TrackMenu menu) =>
+      tester.pumpWidget(
+        MaterialApp(
+          theme: MechanixTheme.dark,
+          locale: const Locale('en'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: MultiBlocProvider(
+              providers: [
+                BlocProvider<PlaybackBloc>.value(value: bloc),
+                BlocProvider<SongBloc>.value(value: songBloc),
+              ],
+              child: Center(child: menu),
+            ),
+          ),
+        ),
+      );
+
   /// Opens the track menu of [song] and picks [label].
   Future<void> pick(WidgetTester tester, String label) async {
     await tester.pumpWidget(
@@ -144,5 +164,27 @@ void main() {
 
     expect(find.text('Could not update Favourites'), findsOneWidget);
     await dismissSnackbar(tester);
+  });
+
+  testWidgets('Favourites rows show Remove but no favourite toggle', (
+    tester,
+  ) async {
+    withState(const PlaybackState());
+    await pumpMenu(
+      tester,
+      TrackMenu(
+        song: song,
+        showAddToPlaylist: false,
+        showSleepTimer: false,
+        showFavourite: false,
+        onRemove: () {},
+      ),
+    );
+    await tester.tap(find.byKey(ValueKey('track_menu_button_${song.path}')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Remove'), findsOneWidget);
+    expect(find.text('Add to favourite'), findsNothing);
+    expect(find.text('Remove from favourite'), findsNothing);
   });
 }

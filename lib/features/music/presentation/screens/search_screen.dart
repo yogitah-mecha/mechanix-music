@@ -66,7 +66,10 @@ class _SearchViewState extends State<_SearchView> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
     return Scaffold(
+      backgroundColor: theme.colorScheme.surfaceContainerLowest,
       body: SafeArea(
         child: Column(
           children: [
@@ -142,7 +145,7 @@ class _NoTracks extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
       child: Text(
         text,
-        style: theme.textTheme.bodyMedium?.copyWith(
+        style: theme.textTheme.titleLarge?.copyWith(
           color: theme.colorScheme.onSurface,
         ),
       ),

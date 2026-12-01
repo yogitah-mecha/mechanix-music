@@ -553,7 +553,7 @@ abstract class AppLocalizations {
   /// No description provided for @noTracksFound.
   ///
   /// In en, this message translates to:
-  /// **'No Tracks Available'**
+  /// **'No tracks available'**
   String get noTracksFound;
 
   /// No description provided for @recent.

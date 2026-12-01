@@ -166,7 +166,7 @@
   },
 
   "searchHint": "Search tracks, artists or playlist",
-  "noTracksFound": "No Tracks Available",
+  "noTracksFound": "No tracks available",
   "recent": "Recent",
 
   "audioOutputDevice": "Audio output device",
