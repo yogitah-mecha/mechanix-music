@@ -21,6 +21,7 @@ class TestHelper {
   static const int tracksTab = 1;
 
   static const int playlistsTab = 2;
+  static const int browseTab = 3;
 
   /// Boots the real app and waits until the [MusicScreen] is on screen.
   static Future<void> launchApp(WidgetTester tester) async {
@@ -79,11 +80,15 @@ class TestHelper {
     await tester.pump(const Duration(milliseconds: 400));
   }
 
-  /// Opens the folder browser from the All tracks app bar.
+  /// Opens the Browse tab and waits for its folder list.
   static Future<void> openBrowse(WidgetTester tester) async {
-    await tapTab(tester, tracksTab);
-    await tester.tap(find.byKey(const ValueKey('music_browse_button')));
-    await tester.pump(const Duration(milliseconds: 600));
+    await tapTab(tester, browseTab);
+    await pumpUntil(
+      tester,
+      () =>
+          find.byKey(const ValueKey('browse_music_list')).evaluate().isNotEmpty,
+      reason: 'browse folder list to appear',
+    );
   }
 
   /// Opens the All tracks tab and waits for it to resolve to either a

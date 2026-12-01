@@ -58,6 +58,18 @@ class PlaybackPlayFromList extends PlaybackEvent {
   List<Object?> get props => [song, paths];
 }
 
+/// Plays [song] with [songs] as the queue: files that need not be in the
+/// library (e.g. the audio files of a browsed folder). Library changes leave
+/// this queue alone.
+class PlaybackPlayFromSongs extends PlaybackEvent {
+  final SongModel song;
+  final List<SongModel> songs;
+  const PlaybackPlayFromSongs(this.song, this.songs);
+
+  @override
+  List<Object?> get props => [song, songs];
+}
+
 class PlaybackPause extends PlaybackEvent {
   const PlaybackPause();
 }

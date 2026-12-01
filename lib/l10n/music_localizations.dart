@@ -184,12 +184,6 @@ abstract class AppLocalizations {
   /// **'Unknown'**
   String get unknown;
 
-  /// No description provided for @noSelection.
-  ///
-  /// In en, this message translates to:
-  /// **'No selection'**
-  String get noSelection;
-
   /// No description provided for @noTracksAvailable.
   ///
   /// In en, this message translates to:
@@ -202,47 +196,23 @@ abstract class AppLocalizations {
   /// **'No audio files or folders found'**
   String get noFilesFound;
 
+  /// No description provided for @folderLoadFailed.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t open this folder'**
+  String get folderLoadFailed;
+
+  /// No description provided for @rootDrive.
+  ///
+  /// In en, this message translates to:
+  /// **'Root (/)'**
+  String get rootDrive;
+
   /// No description provided for @retry.
   ///
   /// In en, this message translates to:
   /// **'Retry'**
   String get retry;
-
-  /// No description provided for @tooltipCancel.
-  ///
-  /// In en, this message translates to:
-  /// **'Cancel selection'**
-  String get tooltipCancel;
-
-  /// No description provided for @tooltipSelectAll.
-  ///
-  /// In en, this message translates to:
-  /// **'Select all'**
-  String get tooltipSelectAll;
-
-  /// No description provided for @tooltipSave.
-  ///
-  /// In en, this message translates to:
-  /// **'Save to library'**
-  String get tooltipSave;
-
-  /// No description provided for @selectedCount.
-  ///
-  /// In en, this message translates to:
-  /// **'{count} selected'**
-  String selectedCount(num count);
-
-  /// No description provided for @savingSongs.
-  ///
-  /// In en, this message translates to:
-  /// **'Saving {count} song(s) to library...'**
-  String savingSongs(num count);
-
-  /// No description provided for @queuedSongs.
-  ///
-  /// In en, this message translates to:
-  /// **'Queued {count} song(s) for library import'**
-  String queuedSongs(num count);
 
   /// No description provided for @errorSyncFailed.
   ///

@@ -58,6 +58,10 @@ void main() {
         PlaybackPlayFromList(song, const ['/1.mp3']),
         isNot(PlaybackPlayFromList(song, const ['/2.mp3'])),
       );
+      expect(PlaybackPlayFromSongs(song, [song]).props, [
+        song,
+        [song],
+      ]);
       expect(PlaybackLibraryChanged(), PlaybackLibraryChanged());
       expect(PlaybackSongUpdated(song).props, [song]);
       expect(

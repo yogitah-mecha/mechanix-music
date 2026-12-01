@@ -180,6 +180,29 @@ void main() {
     expect(find.text('Song 2'), findsOneWidget);
   });
 
+  testWidgets('browsed files show their file name, then their tags', (
+    tester,
+  ) async {
+    // A browsed folder: nothing in the library, tags read from the files.
+    final lookup = SongLookup(
+      (paths) async => const [],
+      readFiles: (paths) async => [
+        for (final path in paths)
+          SongModel(id: path, path: path, title: 'Tagged $path', artist: 'A'),
+      ],
+    );
+    lookup.provide([
+      for (final s in songs)
+        SongModel(id: s.path, path: s.path, title: 'file ${s.id}', artist: ''),
+    ], placeholders: true);
+    when(() => bloc.songs).thenReturn(lookup);
+
+    await pumpPlayingNext(tester);
+
+    expect(find.text('Tagged /2.mp3'), findsOneWidget);
+    expect(find.text('file 2'), findsNothing);
+  });
+
   testWidgets('the count is the songs to come', (tester) async {
     await pumpPlayingNext(tester);
 

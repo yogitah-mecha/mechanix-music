@@ -54,40 +54,19 @@ class AppLocalizationsEn extends AppLocalizations {
   String get unknown => 'Unknown';
 
   @override
-  String get noSelection => 'No selection';
-
-  @override
   String get noTracksAvailable => 'No music tracks available';
 
   @override
   String get noFilesFound => 'No audio files or folders found';
 
   @override
+  String get folderLoadFailed => 'Couldn\'t open this folder';
+
+  @override
+  String get rootDrive => 'Root (/)';
+
+  @override
   String get retry => 'Retry';
-
-  @override
-  String get tooltipCancel => 'Cancel selection';
-
-  @override
-  String get tooltipSelectAll => 'Select all';
-
-  @override
-  String get tooltipSave => 'Save to library';
-
-  @override
-  String selectedCount(num count) {
-    return '$count selected';
-  }
-
-  @override
-  String savingSongs(num count) {
-    return 'Saving $count song(s) to library...';
-  }
-
-  @override
-  String queuedSongs(num count) {
-    return 'Queued $count song(s) for library import';
-  }
 
   @override
   String get errorSyncFailed => 'Failed to sync the music library.';

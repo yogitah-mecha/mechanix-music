@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:mechanix_music/core/exceptions/app_exceptions.dart';
+import 'package:mechanix_music/core/utils/constants.dart';
 import 'package:mechanix_music/core/utils/enums.dart';
 import 'package:bloc_test/bloc_test.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -145,6 +146,7 @@ void main() {
       () => songRepo.onLibraryChanged,
     ).thenAnswer((_) => libraryController.stream);
     when(() => songRepo.deleteSongByPath(any())).thenAnswer((_) async {});
+    when(() => songRepo.readSongFiles(any())).thenAnswer((_) async => []);
     when(() => songRepo.getSongsByPaths(any())).thenAnswer(
       (invocation) async => [
         for (final path in invocation.positionalArguments.first as List<String>)
@@ -835,6 +837,120 @@ void main() {
         ),
       ],
     );
+
+    group('songs outside the library (a browsed folder)', () {
+      SongModel file(String name) => SongModel(
+        id: '/folder/$name',
+        path: '/folder/$name',
+        title: name,
+        artist: 'Local File',
+        album: 'folder',
+      );
+      final a = file('a.mp3');
+      final b = file('b.mp3');
+
+      blocTest<PlaybackBloc, PlaybackState>(
+        'queues the given songs',
+        build: buildBloc,
+        act: (bloc) => bloc.add(PlaybackPlayFromSongs(a, [a, b])),
+        wait: const Duration(milliseconds: 450),
+        expect: () => [
+          PlaybackState(order: [a.path, b.path], followsLibrary: false),
+          PlaybackState(
+            status: PlaybackStatus.loading,
+            song: a,
+            order: [a.path, b.path],
+            followsLibrary: false,
+          ),
+          PlaybackState(
+            status: PlaybackStatus.playing,
+            song: a,
+            order: [a.path, b.path],
+            followsLibrary: false,
+          ),
+        ],
+      );
+
+      blocTest<PlaybackBloc, PlaybackState>(
+        'plays the next one although it is not in the library',
+        build: buildBloc,
+        act: (bloc) async {
+          bloc.add(PlaybackPlayFromSongs(a, [a, b]));
+          await Future<void>.delayed(const Duration(milliseconds: 450));
+          bloc.add(const PlaybackPlayNext());
+        },
+        wait: const Duration(milliseconds: 450),
+        verify: (bloc) {
+          expect(bloc.state.song, b);
+          verify(() => repo.play(b.path)).called(1);
+        },
+      );
+
+      blocTest<PlaybackBloc, PlaybackState>(
+        'the playing song gets its details from the file',
+        setUp: () => when(() => songRepo.readSongFiles([a.path])).thenAnswer(
+          (_) async => [
+            SongModel(
+              id: 'tagged',
+              path: a.path,
+              title: 'Tagged title',
+              artist: 'Tagged artist',
+              duration: '03:10',
+            ),
+          ],
+        ),
+        build: buildBloc,
+        act: (bloc) => bloc.add(PlaybackPlayFromSongs(a, [a, b])),
+        wait: const Duration(milliseconds: 450),
+        verify: (bloc) {
+          expect(bloc.state.song?.title, 'Tagged title');
+          expect(bloc.state.song?.artist, 'Tagged artist');
+          expect(bloc.state.status, PlaybackStatus.playing);
+        },
+      );
+
+      blocTest<PlaybackBloc, PlaybackState>(
+        'a file in the library gets the library details, without reading it',
+        build: buildBloc,
+        act: (bloc) {
+          final placeholder = SongModel(
+            id: p5[0],
+            path: p5[0],
+            title: 'file name',
+            artist: 'Local File',
+          );
+          bloc.add(PlaybackPlayFromSongs(placeholder, [placeholder, a]));
+        },
+        wait: const Duration(milliseconds: 450),
+        verify: (bloc) {
+          expect(bloc.state.song, list5[0]);
+          verifyNever(() => songRepo.readSongFiles([p5[0]]));
+        },
+      );
+
+      blocTest<PlaybackBloc, PlaybackState>(
+        'upcoming songs are read in one batch when asked for',
+        build: buildBloc,
+        act: (bloc) async {
+          bloc.add(PlaybackPlayFromSongs(a, [a, b]));
+          await Future<void>.delayed(const Duration(milliseconds: 450));
+          await bloc.songs.get(b.path);
+        },
+        verify: (_) => verify(() => songRepo.readSongFiles([b.path])).called(1),
+      );
+
+      blocTest<PlaybackBloc, PlaybackState>(
+        'are forgotten when another list plays',
+        build: buildBloc,
+        act: (bloc) async {
+          bloc.add(PlaybackPlayFromSongs(a, [a, b]));
+          await Future<void>.delayed(const Duration(milliseconds: 450));
+          bloc.add(PlaybackPlayFromList(list5[0], [p5[0]]));
+          await Future<void>.delayed(const Duration(milliseconds: 450));
+        },
+        verify: (bloc) async => expect(await bloc.songs.get(b.path), isNull),
+      );
+    });
 
     blocTest<PlaybackBloc, PlaybackState>(
       'a library change updates a library queue and the current index',
@@ -1606,6 +1722,10 @@ void main() {
 
   group('session', () {
     const at = Duration(seconds: 83);
+
+    /// Long enough for a queue change to be saved.
+    final queueSaved =
+        Constants.sessionQueueSaveDelay + const Duration(milliseconds: 300);
     PlaybackBloc buildWith(MemorySessionStore store) =>
         PlaybackBloc(repo, songBloc, sessionStore: store, random: Random(1));
 
@@ -1741,7 +1861,7 @@ void main() {
       await pumpEventQueue();
 
       bloc.add(PlaybackPlayFromList(list5[1], [p5[1], p5[3]]));
-      await Future<void>.delayed(const Duration(milliseconds: 1200));
+      await Future<void>.delayed(queueSaved);
 
       expect(
         store.queues.last,
@@ -1758,7 +1878,7 @@ void main() {
       await pumpEventQueue();
 
       bloc.add(PlaybackPlayFromLibrary(list5[1]));
-      await Future<void>.delayed(const Duration(milliseconds: 1200));
+      await Future<void>.delayed(queueSaved);
 
       expect(store.queues.last, const SessionQueue());
     });
@@ -1787,7 +1907,7 @@ void main() {
       addTearDown(bloc.close);
 
       bloc.add(PlaybackPlayFromList(list5[1], [p5[1]]));
-      await Future<void>.delayed(const Duration(milliseconds: 1200));
+      await Future<void>.delayed(queueSaved);
 
       expect(store.queues, isEmpty);
       expect(store.players, isEmpty);

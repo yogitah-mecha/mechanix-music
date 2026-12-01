@@ -7,6 +7,7 @@ import 'package:mechanix_music/features/music/data/models/song_model.dart';
 
 abstract class SongRepository {
   Future<bool> syncInitialSongLibrary();
+
   /// Up to [limit] songs in [sort] order after the song at [after].
   Future<List<SongModel>> getSongs({
     String? after,
@@ -46,6 +47,11 @@ abstract class SongRepository {
   /// Library songs for [paths], in the same order. Paths that are not in the
   /// library are skipped.
   Future<List<SongModel>> getSongsByPaths(List<String> paths);
+
+  /// Songs read from the tags of the files at [paths], without adding them
+  /// to the library (e.g. files of a browsed folder). Unreadable files are
+  /// skipped.
+  Future<List<SongModel>> readSongFiles(List<String> paths);
 
   /// The favourite songs, oldest favourite first.
   Future<List<SongModel>> getFavouriteSongs();

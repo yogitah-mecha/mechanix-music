@@ -506,6 +506,10 @@ class SongRepositoryImpl extends SongRepository {
   }
 
   @override
+  Future<List<SongModel>> readSongFiles(List<String> paths) async =>
+      _decorateAll(await _scan(paths));
+
+  @override
   Future<List<SongModel>> getFavouriteSongs() async {
     await ensureOpen();
     return getSongsByPaths(await _favourites.paths());

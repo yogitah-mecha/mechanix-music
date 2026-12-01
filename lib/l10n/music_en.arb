@@ -19,41 +19,11 @@
   "localFile": "Local File",
   "unknown": "Unknown",
 
-  "noSelection": "No selection",
   "noTracksAvailable": "No music tracks available",
   "noFilesFound": "No audio files or folders found",
+  "folderLoadFailed": "Couldn't open this folder",
+  "rootDrive": "Root (/)",
   "retry": "Retry",
-
-  "tooltipCancel": "Cancel selection",
-  "tooltipSelectAll": "Select all",
-  "tooltipSave": "Save to library",
-
-  "selectedCount": "{count} selected",
-  "@selectedCount": {
-    "placeholders": {
-      "count": {
-        "type": "num"
-      }
-    }
-  },
-
-  "savingSongs": "Saving {count} song(s) to library...",
-  "@savingSongs": {
-    "placeholders": {
-      "count": {
-        "type": "num"
-      }
-    }
-  },
-
-  "queuedSongs": "Queued {count} song(s) for library import",
-  "@queuedSongs": {
-    "placeholders": {
-      "count": {
-        "type": "num"
-      }
-    }
-  },
 
   "errorSyncFailed": "Failed to sync the music library.",
   "errorLoadFailed": "Failed to load tracks.",

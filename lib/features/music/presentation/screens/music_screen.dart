@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:mechanix_music/core/utils/enums.dart';
 import 'package:mechanix_music/core/utils/icons.dart';
+import 'package:mechanix_music/features/browse_music/presentation/screens/browse_music_screen.dart';
 import 'package:mechanix_music/features/music/presentation/widgets/playlists/playlists_view.dart';
 import 'package:mechanix_music/features/music/bloc/player/player_bloc.dart';
 import 'package:mechanix_music/features/music/bloc/playlist/playlist_bloc.dart';
@@ -54,12 +55,14 @@ class _MusicScreenState extends State<MusicScreen> {
     NowPlayingLanding(),
     AllTracksView(),
     PlaylistsView(),
+    BrowseMusicScreen(),
   ];
 
   String _title(AppLocalizations l10n) => switch (_currentTab) {
     MusicTab.player => l10n.appTitle,
     MusicTab.allTracks => l10n.allTracks,
     MusicTab.playlist => l10n.playlists,
+    MusicTab.browse => l10n.browseMusicFolders,
   };
 
   PreferredSizeWidget _buildAppBar(
@@ -104,6 +107,22 @@ class _MusicScreenState extends State<MusicScreen> {
           ),
           searchButton,
         ],
+      );
+    }
+
+    // Browse: small app bar with the folder browser's title.
+    if (_currentTab == MusicTab.browse) {
+      return MechanixAppBar.small(
+        primary: false,
+        automaticallyImplyLeading: false,
+        backgroundColor: Colors.transparent,
+        title: Text(
+          l10n.browseMusicFolders,
+          key: const ValueKey('music_app_bar_title'),
+        ),
+        titleTextStyle: theme.textTheme.headlineSmall!.copyWith(
+          color: theme.colorScheme.onSecondaryContainer,
+        ),
       );
     }
 

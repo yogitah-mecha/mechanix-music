@@ -8,9 +8,9 @@ import 'package:mechanix_music/l10n/music_localizations.dart';
 import 'package:widgets/widgets.dart';
 
 /// Bottom-navigation tabs, in display order.
-enum MusicTab { player, allTracks, playlist }
+enum MusicTab { player, allTracks, playlist, browse }
 
-/// Bottom navigation (Player / All tracks / Playlist), with the mini player
+/// Bottom navigation (Player / All tracks / Playlist / Browse), with the mini player
 /// above it on tabs other than Player while a song is loaded.
 class MusicBottomBar extends StatelessWidget {
   const MusicBottomBar({
@@ -58,6 +58,10 @@ class MusicBottomBar extends StatelessWidget {
             MechanixNavigationDestination(
               icon: const ImageIcon(AssetImage(MusicIcons.playlist)),
               label: l10n.playlist,
+            ),
+            MechanixNavigationDestination(
+              icon: const ImageIcon(AssetImage(MusicIcons.fileIcon)),
+              label: l10n.browseMusicFolders,
             ),
           ],
         ),

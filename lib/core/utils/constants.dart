@@ -41,9 +41,13 @@ class Constants {
   /// How often the position of a playing song is saved.
   static const Duration sessionSaveInterval = Duration(seconds: 5);
 
-  /// Wait after a change before the session is saved, so quick changes
-  /// cause one write.
+  /// Wait after a change of the song, status or modes before they are
+  /// saved, so quick changes cause one write.
   static const Duration sessionSaveDelay = Duration(milliseconds: 500);
+
+  /// Wait after a queue change before the queue is saved, so a burst of
+  /// edits (reordering, adding several songs) causes one write.
+  static const Duration sessionQueueSaveDelay = Duration(seconds: 5);
 
   /// Maximum number of songs kept in the recent searches.
   static const int recentSearchesLimit = 10;

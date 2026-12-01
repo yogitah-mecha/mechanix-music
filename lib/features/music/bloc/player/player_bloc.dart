@@ -68,13 +68,19 @@ class PlaybackBloc extends Bloc<PlaybackEvent, PlaybackState> {
     SongLookup? songs,
     SessionStore? sessionStore,
   }) : _random = random ?? Random(),
-       songs = songs ?? SongLookup(_songBloc.songRepository.getSongsByPaths),
+       songs =
+           songs ??
+           SongLookup(
+             _songBloc.songRepository.getSongsByPaths,
+             readFiles: _songBloc.songRepository.readSongFiles,
+           ),
        _sessionStore = sessionStore,
        super(const PlaybackState()) {
     on<PlaybackPlay>(_onPlay);
     on<PlaybackPlayPath>(_onPlayPath);
     on<PlaybackPlayFromLibrary>(_onPlayFromLibrary);
     on<PlaybackPlayFromList>(_onPlayFromList);
+    on<PlaybackPlayFromSongs>(_onPlayFromSongs);
     on<PlaybackPause>(_onPause);
     on<PlaybackResume>(_onResume);
     on<PlaybackSeek>(_onSeek);
@@ -105,8 +111,12 @@ class PlaybackBloc extends Bloc<PlaybackEvent, PlaybackState> {
     if (_songBloc.state is SongLoaded) add(const PlaybackLibraryChanged());
     if (_sessionStore != null) {
       add(const PlaybackSessionRestore());
+      // Like every save, only once the last session is restored, so it is
+      // not overwritten first.
       _positionSave = Timer.periodic(Constants.sessionSaveInterval, (_) {
-        if (state.status == PlaybackStatus.playing) _savePlayer();
+        if (_savesSession && state.status == PlaybackStatus.playing) {
+          _savePlayer();
+        }
       });
     }
   }
@@ -334,7 +344,7 @@ class PlaybackBloc extends Bloc<PlaybackEvent, PlaybackState> {
         before.followsLibrary != after.followsLibrary ||
         !identical(before.movedToQueue, after.movedToQueue)) {
       _queueSave?.cancel();
-      _queueSave = Timer(Constants.sessionSaveDelay, _saveQueue);
+      _queueSave = Timer(Constants.sessionQueueSaveDelay, _saveQueue);
     }
     if (before.song?.path != after.song?.path ||
         before.status != after.status ||
@@ -410,6 +420,7 @@ class PlaybackBloc extends Bloc<PlaybackEvent, PlaybackState> {
     Emitter<PlaybackState> emit,
   ) async {
     final paths = await _libraryPaths();
+    songs.provide(const []);
     // A new list: songs moved into the queue from the old one count again.
     _applyOrder(
       paths ?? [event.song.path],
@@ -424,6 +435,7 @@ class PlaybackBloc extends Bloc<PlaybackEvent, PlaybackState> {
     PlaybackPlayFromList event,
     Emitter<PlaybackState> emit,
   ) async {
+    songs.provide(const []);
     _applyOrder(
       event.paths,
       followsLibrary: false,
@@ -431,6 +443,33 @@ class PlaybackBloc extends Bloc<PlaybackEvent, PlaybackState> {
       emit: emit,
     );
     await _onPlay(PlaybackPlay(event.song), emit);
+  }
+
+  /// As [_onPlayFromList], with songs that need not be in the library: the
+  /// lookup keeps them while this list plays, as placeholders whose details
+  /// (library copy, else the file's tags) are filled in when needed.
+  Future<void> _onPlayFromSongs(
+    PlaybackPlayFromSongs event,
+    Emitter<PlaybackState> emit,
+  ) async {
+    songs.provide(event.songs, placeholders: true);
+    _applyOrder(
+      [for (final song in event.songs) song.path],
+      followsLibrary: false,
+      movedToQueue: const {},
+      emit: emit,
+    );
+    await _onPlay(PlaybackPlay(event.song), emit);
+  }
+
+  /// Fills in the details of a placeholder song that starts playing (e.g. a
+  /// file of a browsed folder) and shows them once read.
+  void _fillDetails(String path) {
+    if (!songs.isPlaceholder(path)) return;
+    songs.get(path).then((song) {
+      if (isClosed || song == null || state.song?.path != path) return;
+      add(PlaybackSongUpdated(song));
+    });
   }
 
   Future<void> _onPlayPath(
@@ -533,6 +572,7 @@ class PlaybackBloc extends Bloc<PlaybackEvent, PlaybackState> {
   Future<void> _onPlay(PlaybackPlay event, Emitter<PlaybackState> emit) async {
     final path = event.song.path;
     songs.put(event.song);
+    _fillDetails(path);
     // A queued "play next" song keeps the place in the play order, so the
     // order continues after the song that was playing before it.
     final fromQueue = event.fromQueue;

@@ -289,7 +289,9 @@ class _UpNextTileState extends State<_UpNextTile> {
     final path = widget.path;
     final songs = context.read<PlaybackBloc>().songs;
     _song = songs.peek(path);
-    if (_song != null) return;
+    // A placeholder (a browsed file) shows its file name until its details
+    // are read.
+    if (_song != null && !songs.isPlaceholder(path)) return;
     songs.get(path).then((song) {
       if (mounted && widget.path == path) setState(() => _song = song);
     });

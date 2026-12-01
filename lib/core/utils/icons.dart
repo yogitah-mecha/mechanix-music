@@ -24,4 +24,6 @@ class MusicIcons {
   static const String comet = 'assets/icons/comet.png';
   static const String queue = 'assets/icons/queue.png';
   static const String sort = 'assets/icons/sort.png';
+  static const String fileIcon = 'assets/icons/file.png';
+  static const String folderIcon = 'assets/icons/folder.png';
 }

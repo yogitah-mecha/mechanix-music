@@ -164,6 +164,25 @@ void main() {
     });
   });
 
+  group('readSongFiles', () {
+    test('reads the tags without adding the files to the library', () async {
+      when(
+        () => scanner.buildSongModel('/folder/a.mp3'),
+      ).thenAnswer((_) async => makeSong('a', '/folder/a.mp3', 'Tagged'));
+      when(
+        () => scanner.buildSongModel('/folder/broken.mp3'),
+      ).thenAnswer((_) async => null);
+
+      final songs = await repository.readSongFiles([
+        '/folder/a.mp3',
+        '/folder/broken.mp3',
+      ]);
+
+      expect(songs.map((s) => s.title), ['Tagged']);
+      expect(index.songs, isEmpty);
+    });
+  });
+
   group('addSongsByPaths', () {
     test('does nothing for an empty list', () async {
       await repository.addSongsByPaths([]);
